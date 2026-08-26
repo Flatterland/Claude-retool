@@ -1,0 +1,11 @@
+[package]
+name = "easycolor-core"
+description = "Native colour-grading pipeline and 4:2:2 pixel path for EasyColor Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[dev-dependencies]

@@ -1,0 +1,10 @@
+[package]
+name = "easycolor-app"
+description = "EasyColor Studio native desktop application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+easycolor-core = { path = "../easycolor-core" }

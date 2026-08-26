@@ -1,0 +1,15 @@
+[package]
+name = "easycolor-ffi"
+description = "C ABI over easycolor-core, linked by the Premiere Pro PrGPUFilter plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# staticlib for linking into the Premiere plugin, cdylib for anything that
+# would rather load it at runtime.
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+easycolor-core = { path = "../easycolor-core" }

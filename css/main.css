@@ -448,3 +448,36 @@ body {
   border-color: var(--accent-primary);
   box-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
 }
+
+.cinedream-submode-btn {
+  font-size: 9px;
+  padding: 3px 6px;
+  font-weight: 600;
+  border-radius: 4px;
+  background-color: rgba(30, 41, 59, 0.7);
+  border-color: #334155;
+  color: #94a3b8;
+}
+
+.cinedream-submode-btn.active {
+  background-color: #0284c7;
+  color: #ffffff;
+  border-color: #38bdf8;
+}
+
+.cinedream-snap-btn {
+  font-size: 9px;
+  padding: 3px 6px;
+  font-weight: 600;
+  border-radius: 4px;
+  background-color: rgba(30, 41, 59, 0.7);
+  border-color: #334155;
+  color: #f59e0b;
+}
+
+.cinedream-snap-btn.active {
+  background-color: #f59e0b;
+  color: #000000;
+  border-color: #fbbf24;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+}

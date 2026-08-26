@@ -129,12 +129,35 @@ class EasyColorApp {
     });
 
     // CineDream Tool Switcher Buttons
+    const submodeGroup = document.getElementById('hsl-submode-group');
     document.querySelectorAll('.cinedream-tool-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.cinedream-tool-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
-        this.directGrader.setTool(btn.dataset.tool);
+        const tool = btn.dataset.tool;
+        this.directGrader.setTool(tool);
+        if (submodeGroup) {
+          submodeGroup.style.display = (tool === 'hsl') ? 'flex' : 'none';
+        }
       });
+    });
+
+    // CineDream HSL Submode buttons (Hue / Luma / Sat)
+    document.querySelectorAll('.cinedream-submode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.cinedream-submode-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.directGrader.hslSubmode = btn.dataset.submode;
+        this.directGrader.drawHoverHUD();
+      });
+    });
+
+    // Snap Primaries Toggle Button
+    const snapBtn = document.getElementById('btn-toggle-snap');
+    snapBtn?.addEventListener('click', () => {
+      this.directGrader.modifiers.shift = !this.directGrader.modifiers.shift;
+      snapBtn.classList.toggle('active', this.directGrader.modifiers.shift);
+      this.directGrader.drawHoverHUD();
     });
 
     // Real-Time UVC Live Camera Modal & Connect

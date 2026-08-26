@@ -1,7 +1,10 @@
 /**
  * EasyColor - CineDream Direct On-Screen Grading Engine
  * Replicates the full CineDream direct-on-screen grading toolkit (docs.cinedream.io/direct-on-screen-grading)
- * Supports: Tonal Range (Shift+E), HSL Target Color (H), White Balance (T), Contrast (C), Global Exposure (E).
+ * Features:
+ * - Exact Pixel Color Sampling vs Snap-to-Primaries (with Shift modifier toggle)
+ * - Robust Shift / Alt / Ctrl modifier key tracking with on-screen visual mode indicators
+ * - Tonal Range (Shift+E), HSL Target Color (H), White Balance (T), Contrast (C), Global Exposure (E)
  */
 
 export class DirectGrader {
@@ -9,17 +12,34 @@ export class DirectGrader {
     this.canvas = canvas;
     this.gpu = gpuEngine;
     this.onGradeChange = onGradeChange || (() => {});
-    this.powerWindow = null; // Injected reference to avoid color shifts during mask interaction
+    this.powerWindow = null;
 
     this.enabled = true;
     this.isDragging = false;
     this.dragStartX = 0;
     this.dragStartY = 0;
+    this.lastDeltaX = 0;
+    this.lastDeltaY = 0;
 
-    // CineDream Tool Modes: 'tonal' | 'hsl' | 'temp-tint' | 'contrast' | 'exposure' | 'tonal-sat'
+    // Active CineDream Tool: 'tonal' | 'hsl' | 'temp-tint' | 'contrast' | 'exposure'
     this.activeTool = 'tonal';
+
+    // HSL Submode override (when not using keyboard modifiers): 'hue' | 'luma' | 'sat'
+    this.hslSubmode = 'hue';
+
+    // Color targeting mode: 'exact' | 'primary' (toggled via Shift key or HUD)
+    this.targetingMode = 'exact';
+
+    // Global persistent modifier state
+    this.modifiers = {
+      shift: false,
+      alt: false,
+      ctrl: false,
+      meta: false
+    };
+
     this.activeZone = null;
-    this.targetHSL = { h: 0, s: 0, l: 0, r: 0, g: 0, b: 0 };
+    this.targetHSL = { h: 0, s: 0, l: 0, r: 0, g: 0, b: 0, hex: '#ffffff' };
     this.initialParamState = null;
     this.viewRect = { x: 0, y: 0, width: canvas.width, height: canvas.height };
 
@@ -35,7 +55,7 @@ export class DirectGrader {
     this.hudCtx = this.hudCanvas.getContext('2d');
 
     this.currentMousePos = { x: -1, y: -1, u: 0, v: 0, inside: false };
-    this.hoverPixel = { r: 0, g: 0, b: 0, luma: 0, h: 0, s: 0, v: 0 };
+    this.hoverPixel = { r: 0, g: 0, b: 0, luma: 0, h: 0, s: 0, v: 0, hex: '#ffffff', name: 'COLOR', colorTag: '#38bdf8' };
 
     this.setupListeners();
   }
@@ -68,18 +88,31 @@ export class DirectGrader {
   }
 
   setupListeners() {
+    // Prevent default context menus and drag selection on canvas
+    this.canvas.addEventListener('contextmenu', (e) => {
+      if (this.isDragging) e.preventDefault();
+    });
+
     this.canvas.addEventListener('mousemove', (e) => this.handleMouseMove(e));
     this.canvas.addEventListener('mousedown', (e) => this.handleMouseDown(e));
+
     window.addEventListener('mousemove', (e) => {
-      if (this.isDragging) this.handleMouseDrag(e);
+      if (this.isDragging) {
+        this.updateModifiersFromEvent(e);
+        this.handleMouseDrag(e);
+      }
     });
+
     window.addEventListener('mouseup', () => {
       if (this.isDragging) this.handleMouseUp();
     });
+
     this.canvas.addEventListener('mouseleave', () => this.handleMouseLeave());
 
-    // CineDream Direct Tool Hotkeys
+    // Continuous Global Modifier Key Tracking
     window.addEventListener('keydown', (e) => {
+      this.updateModifiersFromEvent(e);
+
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
 
       if (e.shiftKey && (e.key === 'E' || e.key === 'e')) {
@@ -103,7 +136,31 @@ export class DirectGrader {
         this.setTool('exposure');
         this.updateToolUI('exposure');
       }
+
+      if (this.isDragging) {
+        this.applyCineDreamGesture(this.lastDeltaX, this.lastDeltaY);
+        this.drawDragHUD(this.lastDeltaX, this.lastDeltaY);
+      } else {
+        this.drawHoverHUD();
+      }
     });
+
+    window.addEventListener('keyup', (e) => {
+      this.updateModifiersFromEvent(e);
+      if (this.isDragging) {
+        this.applyCineDreamGesture(this.lastDeltaX, this.lastDeltaY);
+        this.drawDragHUD(this.lastDeltaX, this.lastDeltaY);
+      } else {
+        this.drawHoverHUD();
+      }
+    });
+  }
+
+  updateModifiersFromEvent(e) {
+    this.modifiers.shift = e.shiftKey;
+    this.modifiers.alt = e.altKey;
+    this.modifiers.ctrl = e.ctrlKey;
+    this.modifiers.meta = e.metaKey;
   }
 
   updateToolUI(tool) {
@@ -144,54 +201,83 @@ export class DirectGrader {
     return { h, s, v };
   }
 
-  detectColorClassification(r, g, b) {
+  rgbToHex(r, g, b) {
+    const toHex = (n) => Math.max(0, Math.min(255, Math.round(n * 255))).toString(16).padStart(2, '0');
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+  }
+
+  // Detects both Exact Sampled Hue AND Snapped Primary/Vector
+  detectColorDetails(r, g, b, snapToPrimary = false) {
     const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     const { h, s, v } = this.rgb2hsv(r, g, b);
+    const hex = this.rgbToHex(r, g, b);
 
-    let name = 'COLOR';
-    let colorTag = '#38bdf8';
+    // Standard Primary Vectors
+    const primaryVectors = [
+      { name: 'RED PRIMARY', center: 0.00, colorTag: '#ef4444' },
+      { name: 'SKIN TONE', center: 0.06, colorTag: '#f472b6' },
+      { name: 'YELLOW PRIMARY', center: 0.16, colorTag: '#eab308' },
+      { name: 'GREEN PRIMARY', center: 0.33, colorTag: '#22c55e' },
+      { name: 'CYAN SECONDARY', center: 0.50, colorTag: '#06b6d4' },
+      { name: 'SKY / BLUE', center: 0.62, colorTag: '#3b82f6' },
+      { name: 'MAGENTA PRIMARY', center: 0.83, colorTag: '#ec4899' },
+    ];
 
-    if (h >= 0.02 && h <= 0.11 && s >= 0.12 && luma >= 0.15 && luma <= 0.85) {
-      name = 'SKIN TONE';
-      colorTag = '#f472b6';
-    } else if (h >= 0.50 && h <= 0.68 && s >= 0.15) {
-      name = 'SKY / BLUE';
-      colorTag = '#60a5fa';
-    } else if (h >= 0.20 && h <= 0.45 && s >= 0.15) {
-      name = 'FOLIAGE / GREEN';
-      colorTag = '#4ade80';
-    } else if ((h >= 0.95 || h <= 0.02) && s >= 0.25) {
-      name = 'RED VECTOR';
-      colorTag = '#ef4444';
-    } else if (h >= 0.11 && h <= 0.18 && s >= 0.25) {
-      name = 'YELLOW VECTOR';
-      colorTag = '#eab308';
-    } else if (h >= 0.75 && h <= 0.94 && s >= 0.2) {
-      name = 'MAGENTA VECTOR';
-      colorTag = '#ec4899';
-    } else if (luma < 0.22) {
-      name = 'SHADOWS';
-      colorTag = '#818cf8';
-    } else if (luma > 0.72) {
-      name = 'HIGHLIGHTS';
-      colorTag = '#fbbf24';
-    } else {
-      name = 'MIDTONES';
-      colorTag = '#38bdf8';
+    // Find closest canonical primary
+    let closestPrimary = primaryVectors[0];
+    let minHDist = 1.0;
+    for (const p of primaryVectors) {
+      let d = Math.abs(h - p.center);
+      d = Math.min(d, 1.0 - d);
+      if (d < minHDist) {
+        minHDist = d;
+        closestPrimary = p;
+      }
     }
 
-    return { name, colorTag, luma, h, s, v };
+    let name, colorTag, targetHue;
+    if (snapToPrimary) {
+      name = closestPrimary.name;
+      colorTag = closestPrimary.colorTag;
+      targetHue = closestPrimary.center;
+    } else {
+      // Exact Pixel Color
+      name = `EXACT COLOR (${hex.toUpperCase()})`;
+      colorTag = hex;
+      targetHue = h;
+    }
+
+    // Tonal fallback labels
+    let tonalRange = 'MIDTONES';
+    if (luma < 0.25) tonalRange = 'SHADOWS';
+    else if (luma > 0.70) tonalRange = 'HIGHLIGHTS';
+
+    return {
+      name,
+      tonalRange,
+      colorTag,
+      targetHue,
+      exactHue: h,
+      exactSat: s,
+      exactLum: luma,
+      hex,
+      luma,
+      h,
+      s,
+      v,
+      closestPrimary
+    };
   }
 
   handleMouseMove(e) {
     if (!this.enabled || this.isDragging) return;
 
-    // If power window is active / hovered, do not show direct grading loupe
     if (this.powerWindow && (this.powerWindow.activeHandle || this.powerWindow.getHitHandle(e.clientX - this.canvas.getBoundingClientRect().left, e.clientY - this.canvas.getBoundingClientRect().top))) {
       this.clearHUD();
       return;
     }
 
+    this.updateModifiersFromEvent(e);
     const coords = this.getNormalizedCoords(e);
     this.currentMousePos = coords;
 
@@ -201,9 +287,10 @@ export class DirectGrader {
     }
 
     const pixel = this.gpu.readPixel(coords.u, coords.v);
+    const snap = this.modifiers.shift;
     this.hoverPixel = {
       ...pixel,
-      ...this.detectColorClassification(pixel.r, pixel.g, pixel.b)
+      ...this.detectColorDetails(pixel.r, pixel.g, pixel.b, snap)
     };
 
     this.drawHoverHUD();
@@ -216,35 +303,41 @@ export class DirectGrader {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
-    // CRITICAL: If clicking on Power Window handle or gizmo, ignore direct color grading!
     if (this.powerWindow) {
       const hitPw = this.powerWindow.getHitHandle(sx, sy);
       if (hitPw || this.powerWindow.activeHandle) {
-        return; // Halt direct grader to prevent color changes when moving mask!
+        return; // Halt direct grader when moving/shaping power window!
       }
     }
 
+    this.updateModifiersFromEvent(e);
     const coords = this.getNormalizedCoords(e);
     if (!coords.inside) return;
 
     this.isDragging = true;
     this.dragStartX = coords.x;
     this.dragStartY = coords.y;
+    this.lastDeltaX = 0;
+    this.lastDeltaY = 0;
 
     const pixel = this.gpu.readPixel(coords.u, coords.v);
-    const detection = this.detectColorClassification(pixel.r, pixel.g, pixel.b);
-    this.activeZone = detection.name;
+    const snap = this.modifiers.shift;
+    const det = this.detectColorDetails(pixel.r, pixel.g, pixel.b, snap);
+
+    this.activeZone = det.name;
     this.targetHSL = {
-      h: detection.h,
-      s: detection.s,
-      l: detection.luma,
+      h: det.targetHue,
+      s: det.exactSat,
+      l: det.exactLum,
       r: pixel.r,
       g: pixel.g,
-      b: pixel.b
+      b: pixel.b,
+      hex: det.hex,
+      isSnapped: snap
     };
 
     this.initialParamState = this.onGradeChange({ type: 'get_state' });
-    this.drawDragHUD(0, 0, e);
+    this.drawDragHUD(0, 0);
   }
 
   handleMouseDrag(e) {
@@ -255,12 +348,14 @@ export class DirectGrader {
 
     const deltaX = currentX - this.dragStartX;
     const deltaY = this.dragStartY - currentY;
+    this.lastDeltaX = deltaX;
+    this.lastDeltaY = deltaY;
 
-    this.applyCineDreamGesture(deltaX, deltaY, e);
-    this.drawDragHUD(deltaX, deltaY, e);
+    this.applyCineDreamGesture(deltaX, deltaY);
+    this.drawDragHUD(deltaX, deltaY);
   }
 
-  applyCineDreamGesture(deltaX, deltaY, e) {
+  applyCineDreamGesture(deltaX, deltaY) {
     if (!this.initialParamState) return;
     const sensitivity = 0.005;
     const newParams = JSON.parse(JSON.stringify(this.initialParamState));
@@ -270,40 +365,41 @@ export class DirectGrader {
       const delta = deltaY * sensitivity;
 
       if (this.hoverPixel.luma < 0.30) {
-        // Shadows -> Lift
         newParams.lift = newParams.lift || { r: 0, g: 0, b: 0, master: 0 };
         newParams.lift.master = (this.initialParamState.lift?.master || 0) + delta * 0.4;
       } else if (this.hoverPixel.luma > 0.65) {
-        // Highlights -> Gain
         newParams.gain = newParams.gain || { r: 1, g: 1, b: 1, master: 0 };
         newParams.gain.master = (this.initialParamState.gain?.master || 0) + delta * 0.5;
       } else {
-        // Midtones -> Gamma
         newParams.gamma = newParams.gamma || { r: 1, g: 1, b: 1, master: 0 };
         newParams.gamma.master = (this.initialParamState.gamma?.master || 0) + delta * 0.4;
       }
 
-    // 2. HSL Vector Tool (H): Isolate ANY targeted color in the frame
+    // 2. HSL Vector Tool (H): Exact Sampled Color OR Snapped Primary Vector
     } else if (this.activeTool === 'hsl') {
       newParams.qualifier = newParams.qualifier || {};
       newParams.qualifier.enabled = true;
       newParams.qualifier.hueCenter = this.targetHSL.h;
-      newParams.qualifier.hueWidth = 0.15;
-      newParams.qualifier.satMin = Math.max(0, this.targetHSL.s - 0.35);
-      newParams.qualifier.satMax = Math.min(1, this.targetHSL.s + 0.35);
-      newParams.qualifier.lumMin = Math.max(0, this.targetHSL.l - 0.35);
-      newParams.qualifier.lumMax = Math.min(1, this.targetHSL.l + 0.35);
+      newParams.qualifier.hueWidth = this.targetHSL.isSnapped ? 0.16 : 0.10;
+      newParams.qualifier.satMin = Math.max(0, this.targetHSL.s - 0.30);
+      newParams.qualifier.satMax = Math.min(1, this.targetHSL.s + 0.30);
+      newParams.qualifier.lumMin = Math.max(0, this.targetHSL.l - 0.30);
+      newParams.qualifier.lumMax = Math.min(1, this.targetHSL.l + 0.30);
 
-      if (e.altKey) {
-        // Option/Alt -> Modifies Luma of isolated color
+      // Check keyboard modifiers or active submode
+      const isLuma = this.modifiers.alt || this.hslSubmode === 'luma';
+      const isSat = this.modifiers.ctrl || this.modifiers.meta || this.hslSubmode === 'sat';
+
+      if (isLuma) {
+        // Option/Alt -> Modifies Luminance of targeted color
         const lumDelta = deltaY * sensitivity;
         newParams.exposure = (this.initialParamState.exposure || 0) + lumDelta;
-      } else if (e.ctrlKey || e.metaKey) {
-        // Ctrl/Cmd -> Modifies Saturation of isolated color
+      } else if (isSat) {
+        // Ctrl/Cmd -> Modifies Saturation of targeted color
         const satDelta = deltaY * sensitivity;
         newParams.saturation = Math.max(0, (this.initialParamState.saturation ?? 1.0) + satDelta);
       } else {
-        // Default -> Modifies Hue of isolated color
+        // Default -> Modifies Hue shift of targeted color
         const hueDelta = deltaY * 0.8;
         newParams.hueRotate = (this.initialParamState.hueRotate || 0) + hueDelta;
       }
@@ -359,7 +455,7 @@ export class DirectGrader {
     const p = this.hoverPixel;
     const loupeRadius = 24;
 
-    // 1. Crosshair Loupe
+    // 1. Crosshair Loupe with live sampled color preview
     ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, loupeRadius, 0, Math.PI * 2);
@@ -369,36 +465,56 @@ export class DirectGrader {
     ctx.shadowBlur = 8;
     ctx.stroke();
 
+    // Sampled color center dot
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = p.hex;
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y);
-    ctx.moveTo(x, y - 6); ctx.lineTo(x, y + 6);
+    ctx.moveTo(x - 8, y); ctx.lineTo(x - 4, y);
+    ctx.moveTo(x + 4, y); ctx.lineTo(x + 8, y);
+    ctx.moveTo(x, y - 8); ctx.lineTo(x, y - 4);
+    ctx.moveTo(x, y + 4); ctx.lineTo(x, y + 8);
     ctx.stroke();
 
     // 2. Info Badge
-    const badgeX = Math.min(width - 170, Math.max(10, x + 32));
-    const badgeY = Math.min(height - 75, Math.max(20, y - 20));
+    const badgeX = Math.min(width - 190, Math.max(10, x + 32));
+    const badgeY = Math.min(height - 85, Math.max(20, y - 20));
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
     ctx.strokeStyle = p.colorTag || '#38bdf8';
-    ctx.lineWidth = 1;
-    this.drawRoundedRect(ctx, badgeX, badgeY, 160, 58, 8);
+    ctx.lineWidth = 1.5;
+    this.drawRoundedRect(ctx, badgeX, badgeY, 180, 64, 8);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = p.colorTag || '#38bdf8';
+    // Swatch block
+    ctx.fillStyle = p.hex;
+    this.drawRoundedRect(ctx, badgeX + 8, badgeY + 8, 14, 14, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 11px system-ui, sans-serif';
-    ctx.fillText(`${p.name} [${this.activeTool.toUpperCase()}]`, badgeX + 10, badgeY + 18);
+    ctx.fillText(p.name, badgeX + 28, badgeY + 19);
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '10px monospace';
     const ire = Math.round(p.luma * 100);
-    ctx.fillText(`IRE: ${ire}  RGB: ${p.rawR},${p.rawG},${p.rawB}`, badgeX + 10, badgeY + 34);
+    ctx.fillText(`IRE: ${ire}  RGB: ${p.rawR},${p.rawG},${p.rawB}`, badgeX + 10, badgeY + 38);
 
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = '9px system-ui, sans-serif';
-    ctx.fillText('Drag to Grade On-Screen', badgeX + 10, badgeY + 48);
+    const modeHint = this.modifiers.shift ? '⚡ SNAPPED TO PRIMARY' : '🎯 EXACT PIXEL COLOR (Hold Shift: Snap)';
+    ctx.fillStyle = this.modifiers.shift ? '#f59e0b' : '#38bdf8';
+    ctx.font = 'bold 9px system-ui, sans-serif';
+    ctx.fillText(modeHint, badgeX + 10, badgeY + 54);
 
     // 3. CineDream Bottom-Left Modifier Hints HUD
     this.drawModifierHints(ctx, height);
@@ -407,31 +523,39 @@ export class DirectGrader {
   }
 
   drawModifierHints(ctx, height) {
-    const hintY = height - 26;
+    const hintY = height - 28;
     let hintText = '';
 
+    const altActive = this.modifiers.alt;
+    const ctrlActive = this.modifiers.ctrl || this.modifiers.meta;
+    const shiftActive = this.modifiers.shift;
+
     if (this.activeTool === 'hsl') {
-      hintText = '💡 [HSL Tool] Drag = Hue | Option/Alt = Luma | Ctrl/Cmd = Saturation';
+      const mode = altActive ? 'LUMA (ALT ACTIVE)' : (ctrlActive ? 'SATURATION (CTRL ACTIVE)' : 'HUE (DEFAULT)');
+      hintText = `💡 [HSL Tool: ${mode}] Drag: Hue | Alt: Luma | Ctrl: Sat | Shift: Snap Primary [${shiftActive ? 'ON' : 'OFF'}]`;
     } else if (this.activeTool === 'tonal') {
-      hintText = '💡 [Tonal Tool (Shift+E)] Shadows: Lift | Midtones: Gamma | Highlights: Gain';
+      hintText = '💡 [Tonal Range (Shift+E)] Shadows: Lift | Midtones: Gamma | Highlights: Gain';
     } else if (this.activeTool === 'temp-tint') {
-      hintText = '💡 [White Balance (T)] Horizontal = Temperature | Vertical = Tint';
+      hintText = '💡 [White Balance (T)] Drag X: Temperature | Drag Y: Tint';
     } else if (this.activeTool === 'contrast') {
-      hintText = '💡 [Contrast (C)] Vertical = Contrast | Horizontal = Pivot';
+      hintText = '💡 [Contrast (C)] Drag Y: Contrast | Drag X: Pivot';
     } else {
-      hintText = '💡 [Exposure (E)] Drag Vertical = Master Exposure EV';
+      hintText = '💡 [Exposure (E)] Drag Vertical: Master Exposure EV';
     }
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-    this.drawRoundedRect(ctx, 12, hintY - 16, 440, 26, 6);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
+    this.drawRoundedRect(ctx, 12, hintY - 18, 540, 30, 6);
     ctx.fill();
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = altActive || ctrlActive || shiftActive ? '#38bdf8' : '#e2e8f0';
     ctx.font = '500 11px system-ui, sans-serif';
     ctx.fillText(hintText, 20, hintY + 2);
   }
 
-  drawDragHUD(deltaX, deltaY, e) {
+  drawDragHUD(deltaX, deltaY) {
     const ctx = this.hudCtx;
     this.clearHUD();
 
@@ -468,16 +592,20 @@ export class DirectGrader {
 
     const readoutX = curX + 28;
     const readoutY = curY - 10;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.96)';
     ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1;
-    this.drawRoundedRect(ctx, readoutX, readoutY, 140, 46, 6);
+    ctx.lineWidth = 1.5;
+    this.drawRoundedRect(ctx, readoutX, readoutY, 160, 50, 6);
     ctx.fill();
     ctx.stroke();
 
+    const isLuma = this.modifiers.alt || this.hslSubmode === 'luma';
+    const isSat = this.modifiers.ctrl || this.modifiers.meta || this.hslSubmode === 'sat';
+    const modeLabel = isLuma ? 'LUMA (ALT)' : (isSat ? 'SAT (CTRL)' : 'HUE');
+
     ctx.fillStyle = '#38bdf8';
     ctx.font = 'bold 11px system-ui, sans-serif';
-    ctx.fillText(`${this.activeTool.toUpperCase()} (${this.activeZone})`, readoutX + 10, readoutY + 16);
+    ctx.fillText(`${this.activeTool.toUpperCase()} [${modeLabel}]`, readoutX + 10, readoutY + 18);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 12px monospace';
@@ -485,13 +613,13 @@ export class DirectGrader {
     const signX = deltaX >= 0 ? '+' : '';
 
     if (this.activeTool === 'hsl') {
-      if (e.altKey) ctx.fillText(`Luma: ${signY}${(deltaY * 0.01).toFixed(2)}`, readoutX + 10, readoutY + 34);
-      else if (e.ctrlKey || e.metaKey) ctx.fillText(`Sat: ${signY}${(deltaY * 0.01).toFixed(2)}`, readoutX + 10, readoutY + 34);
-      else ctx.fillText(`Hue: ${signY}${Math.round(deltaY * 0.8)}°`, readoutX + 10, readoutY + 34);
+      if (isLuma) ctx.fillText(`ΔLuma: ${signY}${(deltaY * 0.01).toFixed(2)} EV`, readoutX + 10, readoutY + 38);
+      else if (isSat) ctx.fillText(`ΔSat: ${signY}${(deltaY * 0.01).toFixed(2)}`, readoutX + 10, readoutY + 38);
+      else ctx.fillText(`ΔHue: ${signY}${Math.round(deltaY * 0.8)}°`, readoutX + 10, readoutY + 38);
     } else if (this.activeTool === 'temp-tint') {
-      ctx.fillText(`T:${signX}${(deltaX * 0.01).toFixed(2)} Tint:${signY}${(deltaY * 0.01).toFixed(2)}`, readoutX + 10, readoutY + 34);
+      ctx.fillText(`T:${signX}${(deltaX * 0.01).toFixed(2)} Tint:${signY}${(deltaY * 0.01).toFixed(2)}`, readoutX + 10, readoutY + 38);
     } else {
-      ctx.fillText(`ΔVal: ${signY}${(deltaY * 0.01).toFixed(2)}`, readoutX + 10, readoutY + 34);
+      ctx.fillText(`ΔVal: ${signY}${(deltaY * 0.01).toFixed(2)}`, readoutX + 10, readoutY + 38);
     }
 
     ctx.restore();

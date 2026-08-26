@@ -398,18 +398,26 @@ export class DirectGrader {
       const isLuma = this.modifiers.alt || this.hslSubmode === 'luma';
       const isSat = this.modifiers.ctrl || this.modifiers.meta || this.hslSubmode === 'sat';
 
+      // Check if this is a continuation of the same target color or a newly picked color
+      const prevHueCenter = this.initialParamState.qualifier?.hueCenter;
+      const isSameColorTarget = prevHueCenter !== undefined && Math.abs(prevHueCenter - this.targetHSL.h) < 0.04;
+
+      const baseHue = isSameColorTarget ? (this.initialParamState.hueRotate || 0) : 0;
+      const baseExp = isSameColorTarget ? (this.initialParamState.exposure || 0) : 0;
+      const baseSat = isSameColorTarget ? (this.initialParamState.saturation ?? 1.0) : 1.0;
+
       if (isLuma) {
         // Option/Alt -> Modifies Luminance of targeted color
         const lumDelta = deltaY * sensitivity;
-        newParams.exposure = (this.initialParamState.exposure || 0) + lumDelta;
+        newParams.exposure = baseExp + lumDelta;
       } else if (isSat) {
         // Ctrl/Cmd -> Modifies Saturation of targeted color
         const satDelta = deltaY * sensitivity;
-        newParams.saturation = Math.max(0, (this.initialParamState.saturation ?? 1.0) + satDelta);
+        newParams.saturation = Math.max(0, baseSat + satDelta);
       } else {
-        // Default -> Modifies Hue shift of targeted color
+        // Default -> Modifies Hue shift of targeted color smoothly from 0
         const hueDelta = deltaY * 0.8;
-        newParams.hueRotate = (this.initialParamState.hueRotate || 0) + hueDelta;
+        newParams.hueRotate = baseHue + hueDelta;
       }
 
     // 3. White Balance / Temp & Tint (T)
@@ -596,6 +604,39 @@ export class DirectGrader {
 
     ctx.save();
 
+    // Draw Polar Vector Compass for HSL tool
+    if (this.activeTool === 'hsl') {
+      ctx.beginPath();
+      ctx.arc(startX, startY, 32, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 6 Primary Vector Target Dots on Compass
+      const primaryColors = ['#ef4444', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#ec4899'];
+      for (let i = 0; i < 6; i++) {
+        const ang = (i * 60) * Math.PI / 180;
+        const tx = startX + Math.cos(ang) * 32;
+        const ty = startY + Math.sin(ang) * 32;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 2, 0, Math.PI * 2);
+        ctx.fillStyle = primaryColors[i];
+        ctx.fill();
+      }
+    }
+
+    // Origin Target Anchor
+    ctx.beginPath();
+    ctx.arc(startX, startY, 7, 0, Math.PI * 2);
+    ctx.fillStyle = this.targetHSL?.hex || 'rgba(56, 189, 248, 0.4)';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Pull Vector Line
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 2;
     ctx.setLineDash([4, 4]);
@@ -605,17 +646,11 @@ export class DirectGrader {
     ctx.stroke();
     ctx.setLineDash([]);
 
+    // Draggable Handle
     ctx.beginPath();
-    ctx.arc(startX, startY, 8, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.4)';
-    ctx.fill();
-    ctx.strokeStyle = '#38bdf8';
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(curX, curY, 20, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-    ctx.strokeStyle = '#38bdf8';
+    ctx.arc(curX, curY, 14, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = this.targetHSL?.hex || '#38bdf8';
     ctx.lineWidth = 2.5;
     ctx.fill();
     ctx.stroke();

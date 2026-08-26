@@ -484,13 +484,15 @@ export class DirectGrader {
     ctx.stroke();
 
     // 2. Info Badge
-    const badgeX = Math.min(width - 190, Math.max(10, x + 32));
-    const badgeY = Math.min(height - 85, Math.max(20, y - 20));
+    const isFalseColor = this.gpu.falseColorEnabled;
+    const badgeHeight = isFalseColor ? 76 : 64;
+    const badgeX = Math.min(width - 200, Math.max(10, x + 32));
+    const badgeY = Math.min(height - (badgeHeight + 20), Math.max(20, y - 20));
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
     ctx.strokeStyle = p.colorTag || '#38bdf8';
     ctx.lineWidth = 1.5;
-    this.drawRoundedRect(ctx, badgeX, badgeY, 180, 64, 8);
+    this.drawRoundedRect(ctx, badgeX, badgeY, 190, badgeHeight, 8);
     ctx.fill();
     ctx.stroke();
 
@@ -511,10 +513,30 @@ export class DirectGrader {
     const ire = Math.round(p.luma * 100);
     ctx.fillText(`IRE: ${ire}  RGB: ${p.rawR},${p.rawG},${p.rawB}`, badgeX + 10, badgeY + 38);
 
-    const modeHint = this.modifiers.shift ? '⚡ SNAPPED TO PRIMARY' : '🎯 EXACT PIXEL COLOR (Hold Shift: Snap)';
-    ctx.fillStyle = this.modifiers.shift ? '#f59e0b' : '#38bdf8';
-    ctx.font = 'bold 9px system-ui, sans-serif';
-    ctx.fillText(modeHint, badgeX + 10, badgeY + 54);
+    if (isFalseColor) {
+      let fcText = `FALSE COLOR: ${ire} IRE`;
+      if (ire >= 98) fcText = '🔴 98+ IRE (CLIPPING)';
+      else if (ire >= 92) fcText = '🟠 92-98 IRE (NEAR CLIP)';
+      else if (ire >= 68 && ire <= 72) fcText = '🟡 70 IRE (WHITE 90%)';
+      else if (ire >= 52 && ire <= 58) fcText = '🌸 55 IRE (SKIN TONE)';
+      else if (ire >= 42 && ire <= 48) fcText = '🟢 45 IRE (18% GREY)';
+      else if (ire >= 20 && ire <= 26) fcText = '🔵 22 IRE (SHADOW DETAIL)';
+      else if (ire <= 4) fcText = '🟣 0-4 IRE (CRUSHED BLACK)';
+
+      ctx.fillStyle = '#a855f7';
+      ctx.font = 'bold 9px system-ui, sans-serif';
+      ctx.fillText(fcText, badgeX + 10, badgeY + 52);
+
+      const modeHint = this.modifiers.shift ? '⚡ SNAPPED TO PRIMARY' : '🎯 EXACT COLOR (True Graded)';
+      ctx.fillStyle = this.modifiers.shift ? '#f59e0b' : '#38bdf8';
+      ctx.font = 'bold 9px system-ui, sans-serif';
+      ctx.fillText(modeHint, badgeX + 10, badgeY + 66);
+    } else {
+      const modeHint = this.modifiers.shift ? '⚡ SNAPPED TO PRIMARY' : '🎯 EXACT PIXEL COLOR (Hold Shift: Snap)';
+      ctx.fillStyle = this.modifiers.shift ? '#f59e0b' : '#38bdf8';
+      ctx.font = 'bold 9px system-ui, sans-serif';
+      ctx.fillText(modeHint, badgeX + 10, badgeY + 54);
+    }
 
     // 3. CineDream Bottom-Left Modifier Hints HUD
     this.drawModifierHints(ctx, height);

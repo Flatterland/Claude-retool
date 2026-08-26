@@ -1,6 +1,7 @@
 /**
  * EasyColor - GPU Rendering & Color Grading Shader Engine
- * High-performance WebGL2 32-bit floating-point pipeline with Aspect Ratio Preservation & S-Log3 CST.
+ * High-performance WebGL2 32-bit floating-point pipeline with Aspect Ratio Preservation, S-Log3 CST,
+ * and Isolated Offscreen Color FBO so Color Pickers & Scopes always read true pristine image colors.
  */
 
 export class GPUEngine {
@@ -31,6 +32,7 @@ export class GPUEngine {
     this.initShaders();
     this.initTextures();
     this.initLUT();
+    this.initColorBuffer();
 
     this.viewportWidth = canvas.width;
     this.viewportHeight = canvas.height;
@@ -62,21 +64,41 @@ export class GPUEngine {
 
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0);
+
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
 
     gl.bindVertexArray(null);
   }
 
-  initShaders() {
+  initColorBuffer() {
     const gl = this.gl;
+    const w = Math.max(1, this.canvas.width || 1920);
+    const h = Math.max(1, this.canvas.height || 1080);
 
+    this.colorTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.colorTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+
+    this.colorFBO = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.colorFBO);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.colorTexture, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  initShaders() {
     const vsSource = `#version 300 es
+    precision highp float;
     layout(location = 0) in vec2 a_position;
     layout(location = 1) in vec2 a_texCoord;
     out vec2 v_texCoord;
+
     void main() {
-      v_texCoord = vec2(a_texCoord.x, 1.0 - a_texCoord.y);
+      v_texCoord = a_texCoord;
       gl_Position = vec4(a_position, 0.0, 1.0);
     }`;
 
@@ -93,18 +115,16 @@ export class GPUEngine {
     uniform sampler3D u_lutTexture;
     uniform bool u_useLUT;
     uniform float u_lutIntensity;
+    uniform int u_inputColorSpace; // 0: Rec709, 1: Sony S-Log3/S-Gamut3.Cine, 2: ARRI Log-C3
     uniform vec2 u_resolution;
 
-    // Color Space Transform (CST)
-    uniform int u_inputColorSpace; // 0: Rec.709, 1: Sony S-Log3/S-Gamut3.Cine, 2: ARRI Log-C3
-
-    // Node Parameters
-    uniform vec3 u_temperatureTint;
-    uniform vec4 u_contrastPivot;
-    uniform vec4 u_lift;
-    uniform vec4 u_gamma;
-    uniform vec4 u_gain;
-    uniform vec4 u_offset;
+    // Color Grading Uniforms
+    uniform vec3 u_temperatureTint; // x: temp, y: tint, z: exposure
+    uniform vec4 u_contrastPivot;   // x: contrast, y: pivot, z: saturation, w: vibrance
+    uniform vec4 u_lift;            // rgb + master
+    uniform vec4 u_gamma;           // rgb + master
+    uniform vec4 u_gain;            // rgb + master
+    uniform vec4 u_offset;          // rgb + master
     uniform vec3 u_shadows;
     uniform vec3 u_midtones;
     uniform vec3 u_highlights;
@@ -203,19 +223,11 @@ export class GPUEngine {
           lin[i] = (y - f) / e;
         }
       }
-      mat3 awgTo709 = mat3(
-         1.6175, -0.0709, -0.0002,
-        -0.5372,  1.1211, -0.0817,
-        -0.0803, -0.0502,  1.0819
-      );
-      vec3 lin709 = awgTo709 * lin;
-      vec3 out709;
-      for (int i = 0; i < 3; i++) {
-        float x = max(0.0, lin709[i]);
-        float tonemapped = (x * (1.0 + x * 0.25)) / (x + 0.22) * 0.95;
-        out709[i] = pow(clamp(tonemapped, 0.0, 1.0), 1.0 / 2.2);
-      }
-      return out709;
+      return clamp(pow(max(vec3(0.0), lin), vec3(1.0 / 2.2)), 0.0, 1.0);
+    }
+
+    vec3 applyExposure(vec3 color, float ev) {
+      return color * pow(2.0, ev);
     }
 
     vec3 applyWhiteBalance(vec3 color, float temp, float tint) {
@@ -322,33 +334,41 @@ export class GPUEngine {
         // Rectangle
         vec2 halfSize = max(u_maskSize, vec2(0.01));
         vec2 dBox = abs(rotD) - halfSize;
-        float dist = max(dBox.x, dBox.y);
-        float feather = max(u_maskFeather, 0.001) * 0.5;
-        mask = 1.0 - smoothstep(-feather, feather, dist);
+        float feather = max(u_maskFeather * 0.5, 0.001);
+        float edgeX = 1.0 - smoothstep(0.0, feather, dBox.x);
+        float edgeY = 1.0 - smoothstep(0.0, feather, dBox.y);
+        mask = edgeX * edgeY;
       }
 
       if (u_maskInvert) mask = 1.0 - mask;
       return clamp(mask, 0.0, 1.0);
     }
 
-    float generateGrain(vec2 uv, float time) {
-      vec2 p = uv * u_resolution + vec2(time * 123.456, time * 789.123);
-      float noise = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
-      return (noise - 0.5) * 2.0;
+    float hash(vec2 p) {
+      return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
     }
 
+    float generateGrain(vec2 uv, float time) {
+      vec2 p = uv * u_resolution + vec2(time * 60.0);
+      return (hash(p) - 0.5) * 2.0;
+    }
+
+    // Professional False Color Exposure Map
     vec3 applyFalseColor(float luma) {
-      if (luma < 0.02) return vec3(0.5, 0.0, 0.5);
-      if (luma < 0.10) return vec3(0.0, 0.0, 1.0);
-      if (luma >= 0.38 && luma <= 0.44) return vec3(0.0, 0.8, 0.2);
-      if (luma >= 0.55 && luma <= 0.65) return vec3(1.0, 0.4, 0.7);
-      if (luma > 0.98) return vec3(1.0, 0.0, 0.0);
-      if (luma > 0.90) return vec3(1.0, 0.8, 0.0);
-      return vec3(luma);
+      float ire = luma * 100.0;
+      if (ire >= 98.0) return vec3(1.0, 0.0, 0.0);       // Red (Clipping 98-100+)
+      if (ire >= 92.0) return vec3(1.0, 0.6, 0.0);       // Orange (Near Clip 92-98)
+      if (ire >= 68.0 && ire <= 72.0) return vec3(1.0, 1.0, 0.0); // Yellow (White Card 70)
+      if (ire >= 52.0 && ire <= 58.0) return vec3(1.0, 0.4, 0.7); // Pink (Caucasian Skin 55)
+      if (ire >= 42.0 && ire <= 48.0) return vec3(0.0, 0.9, 0.2); // Green (18% Grey / Tan Skin 45)
+      if (ire >= 20.0 && ire <= 26.0) return vec3(0.0, 0.7, 0.9); // Teal (Deep Shadow Detail)
+      if (ire <= 4.0) return vec3(0.5, 0.0, 0.5);        // Purple (Crushed Black 0-4)
+      return vec3(luma * 0.4);                           // Base Muted Luma
     }
 
     void main() {
       vec4 baseColor = texture(u_sourceTexture, v_texCoord);
+
       if (u_bypass) {
         fragColor = baseColor;
         return;
@@ -356,24 +376,21 @@ export class GPUEngine {
 
       vec3 c = baseColor.rgb;
 
-      // 0. Native Input Color Space Transform (CST)
+      // 1. Camera Input Color Space Transform (CST)
       if (u_inputColorSpace == 1) {
         c = convertSLog3ToRec709(c);
       } else if (u_inputColorSpace == 2) {
         c = convertLogC3ToRec709(c);
       }
 
-      // 1. Exposure
-      float exposure = u_temperatureTint.z;
-      c *= exp2(exposure);
-
-      // 2. White Balance
+      // 2. Exposure & White Balance
+      c = applyExposure(c, u_temperatureTint.z);
       c = applyWhiteBalance(c, u_temperatureTint.x, u_temperatureTint.y);
 
       // 3. Contrast & Pivot
       c = applyContrast(c, u_contrastPivot.x, u_contrastPivot.y);
 
-      // 4. Lift / Gamma / Gain / Offset
+      // 4. Primary Lift, Gamma, Gain, Offset
       vec3 liftRGB = u_lift.rgb + vec3(u_lift.w);
       vec3 gammaRGB = u_gamma.rgb + vec3(u_gamma.w);
       vec3 gainRGB = u_gain.rgb + vec3(u_gain.w);
@@ -425,7 +442,7 @@ export class GPUEngine {
         c *= (1.0 - vig * u_vignetteAmount);
       }
 
-      // 12. False Color Mode
+      // 12. False Color Mode (Diagnostic Output)
       if (u_falseColor) {
         c = applyFalseColor(getLuma(c));
       }
@@ -505,13 +522,12 @@ export class GPUEngine {
       vignetteAmount: gl.getUniformLocation(p, 'u_vignetteAmount'),
       vignetteFeather: gl.getUniformLocation(p, 'u_vignetteFeather'),
       falseColor: gl.getUniformLocation(p, 'u_falseColor'),
-      bypass: gl.getUniformLocation(p, 'u_bypass'),
+      bypass: gl.getUniformLocation(p, 'u_bypass')
     };
   }
 
   initTextures() {
     const gl = this.gl;
-
     this.sourceTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -570,7 +586,7 @@ export class GPUEngine {
         formatted[i * 4 + 2] = dataFloatArray[i * 3 + 2];
         formatted[i * 4 + 3] = 1.0;
       }
-      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA32F, size, size, size, 0, gl.RGBA, gl.FLOAT, formatted);
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, size, size, size, 0, gl.RGBA, gl.FLOAT, formatted);
     } else {
       formatted = new Uint8Array(size * size * size * 4);
       for (let i = 0; i < size * size * size; i++) {
@@ -581,102 +597,106 @@ export class GPUEngine {
       }
       gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA, size, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, formatted);
     }
-
     this.hasLUT = true;
   }
 
   updateIdentityCurves() {
     const gl = this.gl;
-    const curveData = new Uint8Array(256 * 4 * 4);
-    for (let i = 0; i < 256; i++) {
-      for (let row = 0; row < 4; row++) {
-        const offset = (row * 256 + i) * 4;
-        curveData[offset + 0] = i;
-        curveData[offset + 1] = i;
-        curveData[offset + 2] = i;
-        curveData[offset + 3] = 255;
+    const width = 256;
+    const height = 4;
+    const curveData = new Uint8Array(width * height * 4);
+    for (let row = 0; row < height; row++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (row * width + x) * 4;
+        curveData[idx + 0] = x;
+        curveData[idx + 1] = x;
+        curveData[idx + 2] = x;
+        curveData[idx + 3] = 255;
       }
     }
     gl.bindTexture(gl.TEXTURE_2D, this.curveTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveData);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveData);
   }
 
-  updateCurvesData(redSpline, greenSpline, blueSpline, masterSpline) {
+  updateCurvesData(redArr, greenArr, blueArr, masterArr) {
     const gl = this.gl;
-    const curveData = new Uint8Array(256 * 4 * 4);
-    for (let i = 0; i < 256; i++) {
-      const t = i / 255;
-      const rVal = Math.round(Math.max(0, Math.min(1, redSpline ? redSpline(t) : t)) * 255);
-      const gVal = Math.round(Math.max(0, Math.min(1, greenSpline ? greenSpline(t) : t)) * 255);
-      const bVal = Math.round(Math.max(0, Math.min(1, blueSpline ? blueSpline(t) : t)) * 255);
-      const mVal = Math.round(Math.max(0, Math.min(1, masterSpline ? masterSpline(t) : t)) * 255);
+    const width = 256;
+    const height = 4;
+    const curveData = new Uint8Array(width * height * 4);
 
-      let idx = (0 * 256 + i) * 4;
-      curveData[idx + 0] = rVal;
-      idx = (1 * 256 + i) * 4;
-      curveData[idx + 1] = gVal;
-      idx = (2 * 256 + i) * 4;
-      curveData[idx + 2] = bVal;
-      idx = (3 * 256 + i) * 4;
-      curveData[idx + 3] = mVal;
+    for (let x = 0; x < width; x++) {
+      const idx0 = x * 4;
+      curveData[idx0 + 0] = Math.round((redArr[x] ?? (x / 255)) * 255);
+      curveData[idx0 + 1] = 0;
+      curveData[idx0 + 2] = 0;
+      curveData[idx0 + 3] = 255;
+
+      const idx1 = (1 * width + x) * 4;
+      curveData[idx1 + 0] = 0;
+      curveData[idx1 + 1] = Math.round((greenArr[x] ?? (x / 255)) * 255);
+      curveData[idx1 + 2] = 0;
+      curveData[idx1 + 3] = 255;
+
+      const idx2 = (2 * width + x) * 4;
+      curveData[idx2 + 0] = 0;
+      curveData[idx2 + 1] = 0;
+      curveData[idx2 + 2] = Math.round((blueArr[x] ?? (x / 255)) * 255);
+      curveData[idx2 + 3] = 255;
+
+      const idx3 = (3 * width + x) * 4;
+      const mVal = Math.round((masterArr[x] ?? (x / 255)) * 255);
+      curveData[idx3 + 0] = mVal;
+      curveData[idx3 + 1] = mVal;
+      curveData[idx3 + 2] = mVal;
+      curveData[idx3 + 3] = mVal;
     }
+
     gl.bindTexture(gl.TEXTURE_2D, this.curveTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveData);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveData);
   }
 
   uploadVideoFrame(sourceElement) {
     const gl = this.gl;
-    const w = sourceElement.videoWidth || sourceElement.naturalWidth || sourceElement.width || 3840;
-    const h = sourceElement.videoHeight || sourceElement.naturalHeight || sourceElement.height || 2160;
-    this.sourceWidth = w;
-    this.sourceHeight = h;
+    if (!sourceElement) return;
+
+    let srcW = sourceElement.videoWidth || sourceElement.naturalWidth || sourceElement.width || 3840;
+    let srcH = sourceElement.videoHeight || sourceElement.naturalHeight || sourceElement.height || 2160;
+    this.sourceWidth = srcW;
+    this.sourceHeight = srcH;
 
     gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceElement);
   }
 
-  uploadImage(imageElement) {
-    const gl = this.gl;
-    this.sourceWidth = imageElement.naturalWidth || imageElement.width || 3840;
-    this.sourceHeight = imageElement.naturalHeight || imageElement.height || 2160;
-
-    gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imageElement);
-  }
-
-  // Calculate Aspect-Ratio Preserving Destination Box (Letterbox / Pillarbox)
   computeFittedViewport() {
     const canvasW = this.canvas.width;
     const canvasH = this.canvas.height;
-    const srcW = this.sourceWidth || 3840;
-    const srcH = this.sourceHeight || 2160;
+    const sourceW = this.sourceWidth || 3840;
+    const sourceH = this.sourceHeight || 2160;
 
-    const srcAspect = srcW / srcH;
-    const canvasAspect = canvasW / Math.max(1, canvasH);
+    const sourceAspect = sourceW / sourceH;
+    const canvasAspect = canvasW / canvasH;
 
-    let fitW, fitH, offX, offY;
-    if (srcAspect > canvasAspect) {
-      // Source is wider than canvas -> Letterbox (black bars top & bottom)
-      fitW = canvasW;
-      fitH = canvasW / srcAspect;
-      offX = 0;
-      offY = (canvasH - fitH) / 2;
+    let fitWidth, fitHeight, fitX, fitY;
+
+    if (canvasAspect > sourceAspect) {
+      fitHeight = canvasH;
+      fitWidth = Math.round(canvasH * sourceAspect);
+      fitX = Math.round((canvasW - fitWidth) / 2);
+      fitY = 0;
     } else {
-      // Source is taller than canvas -> Pillarbox (black bars left & right)
-      fitH = canvasH;
-      fitW = canvasH * srcAspect;
-      offX = (canvasW - fitW) / 2;
-      offY = 0;
+      fitWidth = canvasW;
+      fitHeight = Math.round(canvasW / sourceAspect);
+      fitX = 0;
+      fitY = Math.round((canvasH - fitHeight) / 2);
     }
 
     this.currentViewRect = {
-      x: Math.round(offX),
-      y: Math.round(offY),
-      width: Math.round(fitW),
-      height: Math.round(fitH),
-      srcWidth: srcW,
-      srcHeight: srcH,
-      aspect: srcAspect
+      x: fitX,
+      y: fitY,
+      width: fitWidth,
+      height: fitHeight,
+      sourceAspect
     };
 
     return this.currentViewRect;
@@ -685,23 +705,8 @@ export class GPUEngine {
   render(params, targetFramebuffer = null) {
     const gl = this.gl;
     this.grainTime += 0.016;
-
     const fit = this.computeFittedViewport();
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, targetFramebuffer);
-
-    if (!targetFramebuffer) {
-      // Clear entire canvas with studio dark background
-      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-      gl.clearColor(0.027, 0.035, 0.055, 1.0); // #07090e
-      gl.clear(gl.COLOR_BUFFER_BIT);
-
-      // Render fitted aspect-ratio box (OpenGL Y starts from bottom)
-      const glBottomY = this.canvas.height - (fit.y + fit.height);
-      gl.viewport(fit.x, glBottomY, fit.width, fit.height);
-    } else {
-      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    }
+    const glBottomY = this.canvas.height - (fit.y + fit.height);
 
     gl.useProgram(this.program);
 
@@ -788,14 +793,46 @@ export class GPUEngine {
     gl.uniform1f(this.uniforms.grainTime, this.grainTime);
     gl.uniform1f(this.uniforms.vignetteAmount, params.vignetteAmount ?? 0.0);
     gl.uniform1f(this.uniforms.vignetteFeather, params.vignetteFeather ?? 0.4);
-    gl.uniform1i(this.uniforms.falseColor, this.falseColorEnabled ? 1 : 0);
     gl.uniform1i(this.uniforms.bypass, this.bypassAll ? 1 : 0);
+
+    // =========================================================================
+    // PASS 1: Clean Color Pass (Always renders genuine image without False Color)
+    // =========================================================================
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.colorFBO);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(0.027, 0.035, 0.055, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.viewport(fit.x, glBottomY, fit.width, fit.height);
+    gl.uniform1i(this.uniforms.falseColor, 0);
 
     gl.bindVertexArray(this.quadVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    // =========================================================================
+    // PASS 2: Output Presentation Pass (Screen Canvas)
+    // =========================================================================
+    gl.bindFramebuffer(gl.FRAMEBUFFER, targetFramebuffer);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(0.027, 0.035, 0.055, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.viewport(fit.x, glBottomY, fit.width, fit.height);
+
+    if (this.falseColorEnabled) {
+      // Render False Color to Screen Display
+      gl.uniform1i(this.uniforms.falseColor, 1);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    } else {
+      // Clean Blit to Screen Display
+      gl.uniform1i(this.uniforms.falseColor, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
     gl.bindVertexArray(null);
   }
 
+  // Reads genuine 32-bit float / 8-bit true graded pixel values, NEVER corrupted by False Color
   readPixel(u, v) {
     const gl = this.gl;
     const fit = this.currentViewRect;
@@ -804,7 +841,10 @@ export class GPUEngine {
     const glY = this.canvas.height - 1 - y;
 
     const pixel = new Uint8Array(4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.colorFBO);
     gl.readPixels(x, glY, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
     return {
       r: pixel[0] / 255,
       g: pixel[1] / 255,
@@ -821,5 +861,11 @@ export class GPUEngine {
     this.canvas.height = height;
     this.viewportWidth = width;
     this.viewportHeight = height;
+
+    const gl = this.gl;
+    if (this.colorTexture) {
+      gl.bindTexture(gl.TEXTURE_2D, this.colorTexture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, Math.max(1, width), Math.max(1, height), 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    }
   }
 }

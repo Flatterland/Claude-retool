@@ -91,11 +91,30 @@ export class VideoManager {
       this.isPlaying = false;
     });
 
-    // Codec fallback: If native <video> fails on 4:2:2 10-bit H.265, trigger WebCodecs Demuxer!
+    // Codec fallback: Desktop Native 4:2:2 Decoder -> WebCodecs Demuxer -> Codec Guidance
     this.video.addEventListener('error', async () => {
       const err = this.video.error;
-      console.warn('Native video error (likely 4:2:2 HEVC profile). Engaging WebCodecs pipeline...', err);
+      console.warn('Native video error (likely 4:2:2 HEVC profile). Engaging decoding pipeline...', err);
 
+      // 1. Desktop 4:2:2 Direct Auto-Decoded Stream
+      const filePath = this.activeFile?.path || this.activeFilePath;
+      if (window.nativeBridge?.isDesktop && filePath) {
+        try {
+          const res = await window.nativeBridge.decode422Video(filePath);
+          if (res && res.url) {
+            this.video.src = res.url;
+            this.mediaType = 'video';
+            this.video.load();
+            await this.video.play();
+            this.isPlaying = true;
+            return;
+          }
+        } catch (desktopErr) {
+          console.error('Desktop 4:2:2 decoder error:', desktopErr);
+        }
+      }
+
+      // 2. Web WebCodecs Pipeline
       if (this.activeFile && WebCodecsDemuxer.isSupported()) {
         try {
           await this.webcodecs.loadFile(this.activeFile);
@@ -107,7 +126,14 @@ export class VideoManager {
         }
       }
 
-      alert('This 4:2:2 H.265 video file uses a profile unsupported by your browser. For real-time grading, export as 10-bit 4:2:0 H.265/H.264 or drop in PNG/TIFF frames.');
+      // 3. Non-blocking Guidance Dialog
+      const modalOverlay = document.getElementById('modal-overlay');
+      const codecModal = document.getElementById('modal-codec-helper');
+      if (modalOverlay && codecModal) {
+        modalOverlay.classList.add('active');
+        document.querySelectorAll('.modal-dialog').forEach(m => m.classList.remove('active'));
+        codecModal.classList.add('active');
+      }
     });
 
     if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
@@ -201,6 +227,7 @@ export class VideoManager {
   loadVideoFile(file) {
     this.stopLiveCamera();
     this.activeFile = file;
+    this.activeFilePath = file.path || file.name;
 
     if (this.currentBlobUrl) {
       URL.revokeObjectURL(this.currentBlobUrl);

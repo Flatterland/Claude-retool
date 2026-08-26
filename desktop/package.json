@@ -10,12 +10,9 @@
     "build:win": "electron-builder --win --x64",
     "build:portable": "electron-builder --win portable --x64"
   },
-  "dependencies": {
-    "fluent-ffmpeg": "^2.1.2"
-  },
   "devDependencies": {
-    "electron": "^29.1.0",
-    "electron-builder": "^24.13.3"
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
   },
   "build": {
     "appId": "com.flatterland.easycolor",
@@ -23,6 +20,9 @@
     "directories": {
       "output": "../dist"
     },
+    "files": [
+      "**/*"
+    ],
     "win": {
       "target": [
         {

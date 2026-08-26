@@ -839,7 +839,7 @@ export class GPUEngine {
 
     // Film Grain & Vignette
     gl.uniform1f(this.uniforms.filmGrain, params.filmGrain ?? 0.0);
-    gl.uniform1f(this.grainTime, this.grainTime);
+    gl.uniform1f(this.uniforms.grainTime, this.grainTime);
     gl.uniform1f(this.uniforms.vignetteAmount, params.vignetteAmount ?? 0.0);
     gl.uniform1f(this.uniforms.vignetteFeather, params.vignetteFeather ?? 0.4);
     gl.uniform1i(this.uniforms.bypass, this.bypassAll ? 1 : 0);

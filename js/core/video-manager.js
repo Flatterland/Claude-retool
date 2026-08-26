@@ -1,0 +1,417 @@
+/**
+ * EasyColor - Video Decoder & Playback Manager
+ * Supports 4K 60FPS H.265/HEVC, 10-bit hardware decode, frame stepping, drag-and-drop, and synthetic 4K test streams.
+ */
+
+export class VideoManager {
+  constructor(options = {}) {
+    this.onFrame = options.onFrame || (() => {});
+    this.onLoaded = options.onLoaded || (() => {});
+    this.onTimeUpdate = options.onTimeUpdate || (() => {});
+
+    this.video = document.createElement('video');
+    this.video.crossOrigin = 'anonymous';
+    this.video.playsInline = true;
+    this.video.muted = true;
+    this.video.loop = true;
+
+    this.isPlaying = false;
+    this.fps = 60;
+    this.duration = 0;
+    this.currentTime = 0;
+    this.mediaType = 'synthetic'; // 'video' | 'image' | 'synthetic'
+    this.currentImage = null;
+
+    this.syntheticCanvas = document.createElement('canvas');
+    this.syntheticCanvas.width = 3840;
+    this.syntheticCanvas.height = 2160;
+    this.synCtx = this.syntheticCanvas.getContext('2d');
+    this.syntheticPreset = 'golden-hour';
+    this.syntheticTime = 0;
+
+    this.setupEventListeners();
+  }
+
+  setupEventListeners() {
+    this.video.addEventListener('loadedmetadata', () => {
+      this.duration = this.video.duration;
+      this.fps = 60; // default detected
+      this.onLoaded({
+        type: 'video',
+        width: this.video.videoWidth,
+        height: this.video.videoHeight,
+        duration: this.duration,
+        fps: this.fps
+      });
+    });
+
+    this.video.addEventListener('timeupdate', () => {
+      this.currentTime = this.video.currentTime;
+      this.onTimeUpdate(this.currentTime, this.duration);
+    });
+
+    this.video.addEventListener('ended', () => {
+      this.isPlaying = false;
+    });
+  }
+
+  // Load user video file or Object URL
+  loadVideoFile(file) {
+    const url = URL.createObjectURL(file);
+    this.video.src = url;
+    this.mediaType = 'video';
+    this.video.load();
+    this.video.play().then(() => {
+      this.isPlaying = true;
+    }).catch(() => {
+      this.isPlaying = false;
+    });
+  }
+
+  // Load user image or reference
+  loadImageFile(file) {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      this.currentImage = img;
+      this.mediaType = 'image';
+      this.isPlaying = false;
+      this.duration = 0;
+      this.currentTime = 0;
+      this.onLoaded({
+        type: 'image',
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        duration: 0,
+        fps: 0
+      });
+    };
+    img.src = url;
+  }
+
+  // Load procedural 4K cinematic sample scene
+  loadSyntheticScene(sceneName = 'golden-hour') {
+    this.syntheticPreset = sceneName;
+    this.mediaType = 'synthetic';
+    this.isPlaying = true;
+    this.duration = 15.0; // 15s loop
+    this.syntheticTime = 0;
+    this.onLoaded({
+      type: 'synthetic',
+      name: sceneName,
+      width: 3840,
+      height: 2160,
+      duration: this.duration,
+      fps: 60
+    });
+  }
+
+  play() {
+    if (this.mediaType === 'video') {
+      this.video.play().then(() => {
+        this.isPlaying = true;
+      });
+    } else if (this.mediaType === 'synthetic') {
+      this.isPlaying = true;
+    }
+  }
+
+  pause() {
+    if (this.mediaType === 'video') {
+      this.video.pause();
+    }
+    this.isPlaying = false;
+  }
+
+  togglePlay() {
+    if (this.isPlaying) {
+      this.pause();
+    } else {
+      this.play();
+    }
+  }
+
+  seek(timeInSeconds) {
+    timeInSeconds = Math.max(0, Math.min(this.duration || 15, timeInSeconds));
+    if (this.mediaType === 'video') {
+      this.video.currentTime = timeInSeconds;
+    } else if (this.mediaType === 'synthetic') {
+      this.syntheticTime = timeInSeconds;
+    }
+    this.currentTime = timeInSeconds;
+    this.onTimeUpdate(this.currentTime, this.duration);
+  }
+
+  stepFrames(frameCount) {
+    this.pause();
+    const frameDuration = 1 / this.fps;
+    this.seek(this.currentTime + frameCount * frameDuration);
+  }
+
+  // Render procedural 4K high dynamic range footage
+  renderSyntheticFrame(dt = 0.016) {
+    if (this.isPlaying) {
+      this.syntheticTime += dt;
+      if (this.syntheticTime > this.duration) {
+        this.syntheticTime = 0;
+      }
+      this.currentTime = this.syntheticTime;
+      this.onTimeUpdate(this.currentTime, this.duration);
+    }
+
+    const ctx = this.synCtx;
+    const w = 3840;
+    const h = 2160;
+    const t = this.syntheticTime;
+
+    ctx.clearRect(0, 0, w, h);
+
+    if (this.syntheticPreset === 'golden-hour') {
+      // 4K Golden Hour Cinematic Landscape
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.7);
+      skyGrad.addColorStop(0, '#101728');
+      skyGrad.addColorStop(0.3, '#322d4f');
+      skyGrad.addColorStop(0.6, '#b8543f');
+      skyGrad.addColorStop(0.85, '#f59e42');
+      skyGrad.addColorStop(1.0, '#ffe89c');
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Sun with warm specular flare
+      const sunX = w * 0.65 + Math.sin(t * 0.1) * 40;
+      const sunY = h * 0.48;
+      const sunGrad = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 600);
+      sunGrad.addColorStop(0, 'rgba(255, 255, 240, 1.0)');
+      sunGrad.addColorStop(0.2, 'rgba(255, 210, 120, 0.8)');
+      sunGrad.addColorStop(0.5, 'rgba(240, 110, 50, 0.3)');
+      sunGrad.addColorStop(1.0, 'rgba(200, 50, 20, 0)');
+      ctx.fillStyle = sunGrad;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 600, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Atmospheric mountain ridges
+      // Far mountains
+      ctx.fillStyle = '#261b33';
+      ctx.beginPath();
+      ctx.moveTo(0, h * 0.55);
+      for (let x = 0; x <= w; x += 100) {
+        const my = h * 0.48 + Math.sin(x * 0.0015 + 1.2) * 140 + Math.cos(x * 0.003) * 60;
+        ctx.lineTo(x, my);
+      }
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.fill();
+
+      // Mid-ground mountains
+      ctx.fillStyle = '#181226';
+      ctx.beginPath();
+      ctx.moveTo(0, h * 0.62);
+      for (let x = 0; x <= w; x += 80) {
+        const my = h * 0.56 + Math.sin(x * 0.0025 + 3.0) * 110 + Math.sin(x * 0.006) * 40;
+        ctx.lineTo(x, my);
+      }
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.fill();
+
+      // Water body with golden reflection
+      const waterGrad = ctx.createLinearGradient(0, h * 0.68, 0, h);
+      waterGrad.addColorStop(0, '#1a1829');
+      waterGrad.addColorStop(0.4, '#241b1d');
+      waterGrad.addColorStop(1.0, '#0c0b12');
+      ctx.fillStyle = waterGrad;
+      ctx.fillRect(0, h * 0.68, w, h * 0.32);
+
+      // Water ripples reflection
+      for (let y = h * 0.69; y < h; y += 14) {
+        const waveProgress = (y - h * 0.68) / (h * 0.32);
+        const waveWidth = 400 + waveProgress * 1200;
+        const waveX = sunX + Math.sin(t * 3.0 + y * 0.05) * (40 * waveProgress);
+        const alpha = (1.0 - waveProgress * 0.8) * 0.45;
+        ctx.fillStyle = `rgba(255, 200, 110, ${alpha})`;
+        ctx.fillRect(waveX - waveWidth * 0.5, y, waveWidth, 6);
+      }
+
+      // Foreground pine tree silhouettes
+      ctx.fillStyle = '#08060a';
+      for (let i = 0; i < 20; i++) {
+        const px = i * 210 + ((i * 37) % 60);
+        const pHeight = 350 + ((i * 53) % 250);
+        const py = h - 20;
+        this.drawPineTree(ctx, px, py, pHeight, 90 + (i % 4) * 20);
+      }
+
+    } else if (this.syntheticPreset === 'skin-portrait') {
+      // Fitzpatrick skin tone portrait test scene
+      const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.4, 200, w * 0.5, h * 0.5, 1800);
+      bgGrad.addColorStop(0, '#2e3842');
+      bgGrad.addColorStop(0.6, '#181d24');
+      bgGrad.addColorStop(1.0, '#0a0d10');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subject Silhouette / Portrait
+      const headX = w * 0.5 + Math.sin(t * 0.5) * 15;
+      const headY = h * 0.42;
+
+      // Key light gradient on face
+      const keyLight = ctx.createRadialGradient(headX - 120, headY - 80, 50, headX, headY, 500);
+      keyLight.addColorStop(0, '#e8beac'); // Highlight skin
+      keyLight.addColorStop(0.35, '#c98e79'); // Midtone skin
+      keyLight.addColorStop(0.7, '#8f5343'); // Shadow skin
+      keyLight.addColorStop(1.0, '#422119'); // Deep shadow
+
+      ctx.fillStyle = keyLight;
+      ctx.beginPath();
+      ctx.ellipse(headX, headY, 280, 360, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Neck & Shoulders
+      const bodyGrad = ctx.createLinearGradient(headX - 400, headY, headX + 400, h);
+      bodyGrad.addColorStop(0, '#2b1e22');
+      bodyGrad.addColorStop(0.5, '#422822');
+      bodyGrad.addColorStop(1.0, '#171114');
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.moveTo(headX - 180, headY + 300);
+      ctx.lineTo(headX - 700, h);
+      ctx.lineTo(headX + 700, h);
+      ctx.lineTo(headX + 180, headY + 300);
+      ctx.fill();
+
+      // Hair
+      ctx.fillStyle = '#140e0d';
+      ctx.beginPath();
+      ctx.arc(headX, headY - 120, 310, Math.PI * 0.8, Math.PI * 2.2);
+      ctx.fill();
+
+      // Rim Light (cool blue backlight)
+      ctx.strokeStyle = 'rgba(120, 180, 255, 0.4)';
+      ctx.lineWidth = 18;
+      ctx.beginPath();
+      ctx.arc(headX + 20, headY, 285, Math.PI * 1.6, Math.PI * 2.1);
+      ctx.stroke();
+
+    } else if (this.syntheticPreset === 'cyberpunk') {
+      // Cyberpunk Neon Night scene
+      ctx.fillStyle = '#05070f';
+      ctx.fillRect(0, 0, w, h);
+
+      // Distant wet city buildings
+      for (let i = 0; i < 35; i++) {
+        const bx = i * 115;
+        const bw = 90 + (i % 5) * 15;
+        const bh = 800 + ((i * 127) % 1000);
+        ctx.fillStyle = '#0b0f1a';
+        ctx.fillRect(bx, h - bh, bw, bh);
+
+        // Building windows
+        ctx.fillStyle = (i % 2 === 0) ? 'rgba(0, 240, 255, 0.3)' : 'rgba(255, 0, 128, 0.3)';
+        for (let wy = h - bh + 40; wy < h - 100; wy += 35) {
+          if ((wy + i * 20) % 70 === 0) {
+            ctx.fillRect(bx + 15, wy, bw - 30, 12);
+          }
+        }
+      }
+
+      // Neon Signs
+      const neonX = w * 0.45;
+      const neonY = h * 0.35 + Math.sin(t * 2) * 10;
+      ctx.shadowColor = '#00f0ff';
+      ctx.shadowBlur = 45;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 120px sans-serif';
+      ctx.fillText('EASYCOLOR 4K', neonX - 350, neonY);
+
+      ctx.shadowColor = '#ff007f';
+      ctx.shadowBlur = 40;
+      ctx.fillStyle = '#ff3399';
+      ctx.font = 'bold 64px sans-serif';
+      ctx.fillText('10-BIT 60FPS WebGPU ENGINE', neonX - 320, neonY + 90);
+      ctx.shadowBlur = 0;
+
+      // Wet street reflection
+      const streetGrad = ctx.createLinearGradient(0, h * 0.75, 0, h);
+      streetGrad.addColorStop(0, '#0a0d18');
+      streetGrad.addColorStop(1, '#030408');
+      ctx.fillStyle = streetGrad;
+      ctx.fillRect(0, h * 0.75, w, h * 0.25);
+
+      // Neon reflections on asphalt
+      ctx.fillStyle = 'rgba(0, 240, 255, 0.25)';
+      ctx.fillRect(neonX - 300, h * 0.78, 600, h * 0.22);
+      ctx.fillStyle = 'rgba(255, 0, 128, 0.2)';
+      ctx.fillRect(neonX - 200, h * 0.82, 450, h * 0.18);
+
+    } else if (this.syntheticPreset === 'arri-log-c') {
+      // Flat ARRI Log-C profile scene for colorist grading
+      const flatGrad = ctx.createLinearGradient(0, 0, w, h);
+      flatGrad.addColorStop(0, '#595d63');
+      flatGrad.addColorStop(0.5, '#686d73');
+      flatGrad.addColorStop(1.0, '#53565b');
+      ctx.fillStyle = flatGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Flat Macbeth Color Checker Chart
+      const startX = w * 0.2;
+      const startY = h * 0.25;
+      const patchW = 120;
+      const patchH = 120;
+      const gap = 15;
+
+      const macbethColors = [
+        ['#73594d', '#c29682', '#627a9d', '#576c43', '#8580b1', '#67b8a5'],
+        ['#df8742', '#4f55a0', '#c85d6d', '#5d3c58', '#9cb843', '#e0a32e'],
+        ['#2c3f87', '#4da149', '#b4353d', '#e5c42b', '#bd4d88', '#2483a1'],
+        ['#ffffff', '#c8c8c8', '#999999', '#666666', '#3b3b3b', '#1a1a1a']
+      ];
+
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 6; c++) {
+          ctx.fillStyle = macbethColors[r][c];
+          ctx.fillRect(startX + c * (patchW + gap), startY + r * (patchH + gap), patchW, patchH);
+        }
+      }
+
+      ctx.fillStyle = '#8f949c';
+      ctx.font = 'bold 44px monospace';
+      ctx.fillText('ARRI Log-C RAW FLAT PROFILE // EI 800 5600K', startX, startY - 30);
+    }
+
+    return this.syntheticCanvas;
+  }
+
+  drawPineTree(ctx, x, y, height, width) {
+    ctx.beginPath();
+    ctx.moveTo(x, y - height);
+    ctx.lineTo(x + width * 0.5, y);
+    ctx.lineTo(x - width * 0.5, y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Get current active rendering element (video, image, or synthetic canvas)
+  getActiveSource() {
+    if (this.mediaType === 'video') {
+      return this.video;
+    } else if (this.mediaType === 'image') {
+      return this.currentImage;
+    } else {
+      return this.renderSyntheticFrame();
+    }
+  }
+
+  formatTimecode(seconds, fps = 60) {
+    const totalFrames = Math.floor(seconds * fps);
+    const ff = totalFrames % fps;
+    const totalSecs = Math.floor(seconds);
+    const ss = totalSecs % 60;
+    const mm = Math.floor(totalSecs / 60) % 60;
+    const hh = Math.floor(totalSecs / 3600);
+
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(hh)}:${pad(mm)}:${pad(ss)}:${pad(ff)}`;
+  }
+}

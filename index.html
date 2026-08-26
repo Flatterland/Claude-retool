@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EasyColor Studio - In-Browser 4K 10-Bit GPU Color Grading</title>
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/nodes.css">
+  <link rel="stylesheet" href="css/wheels.css">
+  <link rel="stylesheet" href="css/scopes.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+</head>
+<body>
+
+  <!-- Top Application Header -->
+  <header class="top-header">
+    <div class="brand-section">
+      <div class="brand-logo">
+        <div class="brand-logo-icon">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3">
+            <circle cx="12" cy="12" r="10"></circle>
+            <circle cx="12" cy="12" r="4"></circle>
+          </svg>
+        </div>
+        <span>EasyColor</span>
+      </div>
+      <span class="badge-4k" id="media-info-badge">3840x2160 4K 10-Bit @ 60FPS</span>
+    </div>
+
+    <div class="header-center-tools">
+      <button class="btn" id="btn-open-video" title="Open Video File (MP4, MOV, WebM, H.265)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+        Import Media
+      </button>
+      <input type="file" id="file-input-video" accept="video/*,image/*,.cube" style="display: none;">
+
+      <button class="btn" id="btn-open-ref" title="Scan Reference Image Color Palette">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+        Palette Scanner
+      </button>
+      <input type="file" id="file-input-ref" accept="image/*" style="display: none;">
+
+      <select class="select-input" id="sample-select" title="Sample 4K HDR Footage">
+        <option value="golden-hour">Scene: 4K Golden Hour Sunset</option>
+        <option value="skin-portrait">Scene: 4K Fitzpatrick Skin Portrait</option>
+        <option value="cyberpunk">Scene: 4K Cyberpunk Neon Night</option>
+        <option value="arri-log-c">Scene: 4K ARRI Log-C Flat RAW</option>
+      </select>
+
+      <select class="select-input" id="preset-select" title="Cinematic Film Looks">
+        <option value="">Film Look: Custom Grade</option>
+        <option value="kodak-2383">Kodak 2383 Film Print</option>
+        <option value="teal-orange">Teal & Orange Blockbuster</option>
+        <option value="kodak-vision3">Kodak Vision3 500T</option>
+        <option value="nordic-mood">Moody Nordic Scandi</option>
+        <option value="cyberpunk-neon">Cyberpunk Neon Glow</option>
+        <option value="vintage-70s">Vintage 70s Kodachrome</option>
+        <option value="bleach-bypass">Bleach Bypass</option>
+        <option value="bw-silver">B&W Silver Nitrate Noir</option>
+      </select>
+    </div>
+
+    <div class="header-right-actions">
+      <button class="btn" id="btn-compare-wipe" title="Split-Screen Wipe (A/B Compare)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="12" y1="3" x2="12" y2="21"></line></svg>
+        A/B Wipe
+      </button>
+      <button class="btn" id="btn-compare-bypass" title="Bypass Grade (Hotkey: B)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        Bypass
+      </button>
+      <button class="btn" id="btn-false-color" title="False Color Exposure Map">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+        False Color
+      </button>
+      <button class="btn primary" id="btn-export-lut" title="Export 3D LUT (.CUBE)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        Export .CUBE
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Grid Studio Layout -->
+  <main class="studio-layout">
+
+    <!-- 1. Viewer Section -->
+    <section class="viewer-section">
+      <div class="viewer-header-bar">
+        <div class="viewer-header-left">
+          <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); cursor: pointer;">
+            <input type="checkbox" id="toggle-direct-grader" checked style="accent-color: var(--accent-primary);">
+            <span>CineDream™ Point & Click Grading</span>
+          </label>
+        </div>
+        <div class="viewer-header-right">
+          <span style="font-size: 11px; color: var(--text-dim);">Drag & Drop 4K Video / Reference / .cube</span>
+        </div>
+      </div>
+
+      <div class="viewer-canvas-wrapper" id="viewer-container">
+        <canvas id="viewer-canvas"></canvas>
+      </div>
+
+      <!-- Transport Bar -->
+      <div class="transport-bar">
+        <div class="transport-timecode" id="timecode-display">00:00:00:00</div>
+        <div class="transport-controls-center">
+          <button class="btn" id="btn-step-prev" title="Step Frame Back (J / Left Arrow)">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>
+          </button>
+          <button class="btn primary" id="btn-play-pause" title="Play / Pause (Space / K)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+          </button>
+          <button class="btn" id="btn-step-next" title="Step Frame Forward (L / Right Arrow)">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
+          </button>
+        </div>
+        <div class="timeline-scrubber-wrapper">
+          <input type="range" class="timeline-range-input" id="scrub-timeline" min="0" max="100" value="0" step="0.1">
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Scopes & Curves Panel (Top Right) -->
+    <section class="scopes-section">
+      <div class="panel-tab-header">
+        <div class="panel-tab-group">
+          <button class="scope-tab-btn active" data-scope="waveform">Waveform (IRE)</button>
+          <button class="scope-tab-btn" data-scope="vectorscope">Vectorscope</button>
+          <button class="scope-tab-btn" data-scope="parade">RGB Parade</button>
+          <button class="scope-tab-btn" data-scope="histogram">Histogram</button>
+        </div>
+        <span class="scope-badge">60 FPS REALTIME</span>
+      </div>
+      <div class="scopes-canvas-wrapper">
+        <canvas id="scopes-canvas"></canvas>
+      </div>
+    </section>
+
+    <!-- 3. Node Graph Section (Bottom Left) -->
+    <section class="node-graph-section">
+      <div class="panel-tab-header">
+        <div class="panel-tab-group">
+          <button class="btn" id="btn-add-serial" title="Add Serial Node (Alt+S)">+ Serial Node</button>
+          <button class="btn" id="btn-add-parallel" title="Add Parallel Node (Alt+P)">+ Parallel Node</button>
+          <button class="btn" id="btn-add-mixer" title="Add Layer Mixer (Alt+L)">+ Layer Mixer</button>
+          <button class="btn" id="btn-add-keyer" title="Add HSL Keyer Node">+ HSL Keyer</button>
+          <button class="btn" id="btn-add-window" title="Add Power Window Node">+ Power Window</button>
+        </div>
+        <div class="panel-tab-group">
+          <button class="btn" id="btn-bypass-node" title="Bypass Selected Node (Ctrl+D)">Bypass (Ctrl+D)</button>
+          <button class="btn" id="btn-delete-node" title="Delete Node (Del)">Delete</button>
+        </div>
+      </div>
+      <div class="node-graph-container" id="node-graph-canvas"></div>
+    </section>
+
+    <!-- 4. Color Grading Workspace Controls (Bottom Right) -->
+    <section class="workspace-controls-section">
+      <div class="panel-tab-header">
+        <div class="panel-tab-group">
+          <button class="tab-nav-btn active" data-tab="primaries">Primaries & Wheels</button>
+          <button class="tab-nav-btn" data-tab="curves">RGB Curves</button>
+          <button class="tab-nav-btn" data-tab="qualifier">HSL Qualifier</button>
+          <button class="tab-nav-btn" data-tab="mask">Power Window</button>
+        </div>
+      </div>
+
+      <div class="workspace-content-body">
+
+        <!-- Tab 1: Primaries & 3-Way Wheels -->
+        <div class="workspace-tab-content active" id="tab-primaries">
+          <div class="wheels-container">
+            <!-- Lift Wheel -->
+            <div class="wheel-card">
+              <span class="wheel-header">LIFT (SHADOWS)</span>
+              <div class="wheel-circle-wrapper" id="wheel-lift">
+                <div class="wheel-puck" id="puck-lift"></div>
+              </div>
+              <input type="range" class="wheel-master-slider" id="master-lift" min="-0.5" max="0.5" step="0.01" value="0">
+            </div>
+
+            <!-- Gamma Wheel -->
+            <div class="wheel-card">
+              <span class="wheel-header">GAMMA (MIDTONES)</span>
+              <div class="wheel-circle-wrapper" id="wheel-gamma">
+                <div class="wheel-puck" id="puck-gamma"></div>
+              </div>
+              <input type="range" class="wheel-master-slider" id="master-gamma" min="-0.5" max="0.5" step="0.01" value="0">
+            </div>
+
+            <!-- Gain Wheel -->
+            <div class="wheel-card">
+              <span class="wheel-header">GAIN (HIGHLIGHTS)</span>
+              <div class="wheel-circle-wrapper" id="wheel-gain">
+                <div class="wheel-puck" id="puck-gain"></div>
+              </div>
+              <input type="range" class="wheel-master-slider" id="master-gain" min="-0.5" max="0.5" step="0.01" value="0">
+            </div>
+
+            <!-- Offset Wheel -->
+            <div class="wheel-card">
+              <span class="wheel-header">OFFSET (GLOBAL)</span>
+              <div class="wheel-circle-wrapper" id="wheel-offset">
+                <div class="wheel-puck" id="puck-offset"></div>
+              </div>
+              <input type="range" class="wheel-master-slider" id="master-offset" min="-0.5" max="0.5" step="0.01" value="0">
+            </div>
+          </div>
+
+          <!-- Sliders Grid -->
+          <div class="sliders-grid">
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Temperature</span>
+                <span class="slider-val" id="val-temperature">0.00</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-temperature" min="-1" max="1" step="0.01" value="0">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Tint</span>
+                <span class="slider-val" id="val-tint">0.00</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-tint" min="-1" max="1" step="0.01" value="0">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Exposure</span>
+                <span class="slider-val" id="val-exposure">+0.00 EV</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-exposure" min="-3" max="3" step="0.05" value="0">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Contrast</span>
+                <span class="slider-val" id="val-contrast">1.00</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-contrast" min="0.5" max="2.0" step="0.01" value="1.0">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Pivot</span>
+                <span class="slider-val" id="val-pivot">0.435</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-pivot" min="0.1" max="0.9" step="0.01" value="0.435">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Saturation</span>
+                <span class="slider-val" id="val-saturation">100%</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-saturation" min="0" max="2.5" step="0.02" value="1.0">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Film Grain</span>
+                <span class="slider-val" id="val-grain">0%</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-grain" min="0" max="1" step="0.02" value="0">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Vignette</span>
+                <span class="slider-val" id="val-vignette">0%</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-vignette" min="0" max="1" step="0.02" value="0">
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: RGB Curves -->
+        <div class="workspace-tab-content" id="tab-curves">
+          <div style="height: 200px; position: relative;">
+            <canvas id="curves-canvas"></canvas>
+          </div>
+        </div>
+
+        <!-- Tab 3: HSL Qualifier -->
+        <div class="workspace-tab-content" id="tab-qualifier">
+          <div class="sliders-grid">
+            <div class="slider-row">
+              <div class="slider-label-row"><span>Hue Center</span></div>
+              <input type="range" class="custom-range" min="0" max="1" step="0.01" value="0.08">
+            </div>
+            <div class="slider-row">
+              <div class="slider-label-row"><span>Hue Width</span></div>
+              <input type="range" class="custom-range" min="0.01" max="0.5" step="0.01" value="0.12">
+            </div>
+            <div class="slider-row">
+              <div class="slider-label-row"><span>Sat Range</span></div>
+              <input type="range" class="custom-range" min="0" max="1" step="0.01" value="0.5">
+            </div>
+            <div class="slider-row">
+              <div class="slider-label-row"><span>Luma Range</span></div>
+              <input type="range" class="custom-range" min="0" max="1" step="0.01" value="0.5">
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Power Window -->
+        <div class="workspace-tab-content" id="tab-mask">
+          <div class="sliders-grid">
+            <div class="slider-row">
+              <div class="slider-label-row"><span>Mask Size</span></div>
+              <input type="range" class="custom-range" min="0.05" max="1" step="0.01" value="0.3">
+            </div>
+            <div class="slider-row">
+              <div class="slider-label-row"><span>Softness Feather</span></div>
+              <input type="range" class="custom-range" min="0.01" max="0.5" step="0.01" value="0.2">
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Modal Dialogs Container -->
+  <div class="modal-overlay" id="modal-overlay">
+
+    <!-- Palette Scanner & Auto-Match Dialog -->
+    <div class="modal-dialog" id="modal-palette">
+      <div class="modal-header">
+        <span class="modal-title">Reference Color Palette Scanner & 1-Click Look Match</span>
+        <button class="btn modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; gap: 16px;">
+          <img id="palette-ref-preview" style="width: 180px; height: 120px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border-color);" alt="Reference Still">
+          <div style="flex: 1;">
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
+              Dominant color palette extracted via 3D K-Means clustering. Click <strong>1-Click Auto Look Match</strong> to transfer the tonal range and color temperature to your footage.
+            </p>
+            <div class="palette-swatches-grid" id="palette-swatches-grid"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn modal-close-btn">Close</button>
+        <button class="btn primary" id="btn-run-auto-match">1-Click Auto Look Match</button>
+      </div>
+    </div>
+
+    <!-- Export 3D LUT Dialog -->
+    <div class="modal-dialog" id="modal-export-lut">
+      <div class="modal-header">
+        <span class="modal-title">Export 3D LUT (.CUBE)</span>
+        <button class="btn modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          <div>
+            <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">LUT Name</label>
+            <input type="text" id="lut-name-input" class="select-input" style="width: 100%;" value="EasyColor_MasterGrade">
+          </div>
+          <div>
+            <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">LUT Grid Dimension</label>
+            <select id="lut-size-select" class="select-input" style="width: 100%;">
+              <option value="33" selected>33x33x33 (Industry Standard - Premiere Pro, DaVinci Resolve, FCPX)</option>
+              <option value="65">65x65x65 (High Precision Master Archive)</option>
+              <option value="17">17x17x17 (Low Latency / Realtime Monitoring / OBS)</option>
+            </select>
+          </div>
+          <p style="font-size: 11px; color: var(--text-dim);">
+            Exports a calibrated 3D cube LUT baking all active serial and parallel nodes, curves, wheels, and qualifiers.
+          </p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn modal-close-btn">Cancel</button>
+        <button class="btn primary" id="btn-do-export-lut">Download .CUBE File</button>
+      </div>
+    </div>
+
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

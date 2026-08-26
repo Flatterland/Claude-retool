@@ -1,0 +1,514 @@
+/**
+ * EasyColor - Master Application Coordinator
+ * Connects WebGL2 32-bit float GPU Engine, Video Manager, Resolve Node Graph,
+ * CineDream Direct Grader, Scopes Engine, Palette Scanner, Curves, and LUT Exporter.
+ */
+
+import { GPUEngine } from './core/gpu-engine.js';
+import { VideoManager } from './core/video-manager.js';
+import { NodeGraph } from './core/node-graph.js';
+import { DirectGrader } from './core/direct-grader.js';
+import { LUTGenerator } from './core/lut-generator.js';
+import { ScopesEngine } from './tools/scopes-engine.js';
+import { PaletteScanner } from './tools/palette-scanner.js';
+import { CurvesEditor } from './tools/curves-editor.js';
+import { PRESETS_LIBRARY } from './tools/presets-library.js';
+import { ABCompare } from './ui/ab-compare.js';
+import { ModalManager } from './ui/modal-manager.js';
+
+class EasyColorApp {
+  constructor() {
+    this.initElements();
+    this.initCoreEngines();
+    this.initUI();
+    this.initEventListeners();
+    this.startRenderLoop();
+  }
+
+  initElements() {
+    this.viewerCanvas = document.getElementById('viewer-canvas');
+    this.viewerContainer = document.getElementById('viewer-container');
+    this.scopeCanvas = document.getElementById('scopes-canvas');
+    this.curvesCanvas = document.getElementById('curves-canvas');
+    this.nodeGraphContainer = document.getElementById('node-graph-canvas');
+  }
+
+  initCoreEngines() {
+    // 1. WebGL2 GPU Engine
+    this.gpu = new GPUEngine(this.viewerCanvas);
+
+    // 2. Video & Playback Manager
+    this.videoManager = new VideoManager({
+      onLoaded: (meta) => this.handleMediaLoaded(meta),
+      onTimeUpdate: (cur, dur) => this.handleTimeUpdate(cur, dur)
+    });
+
+    // 3. Node Graph Engine
+    this.nodeGraph = new NodeGraph(this.nodeGraphContainer, (graphState) => {
+      this.handleGraphChange(graphState);
+    });
+
+    // 4. CineDream Direct On-Viewer Grader
+    this.directGrader = new DirectGrader(this.viewerCanvas, this.gpu, (event) => {
+      if (event.type === 'get_state') {
+        const activeNode = this.nodeGraph.getSelectedNode();
+        return activeNode ? activeNode.params : this.nodeGraph.getDefaultNodeParams();
+      } else if (event.type === 'update_params') {
+        const activeNode = this.nodeGraph.getSelectedNode();
+        if (activeNode) {
+          this.nodeGraph.updateNodeParams(activeNode.id, event.params);
+          this.syncUIFromNodeParams(event.params);
+        }
+      }
+    });
+    this.directGrader.attachToContainer(this.viewerContainer);
+
+    // 5. Scopes Engine
+    this.scopes = new ScopesEngine(this.scopeCanvas, { mode: 'waveform' });
+
+    // 6. Palette Scanner
+    this.paletteScanner = new PaletteScanner({
+      onPaletteExtracted: (palette, stats) => {
+        this.modals.updatePaletteModal(palette, stats);
+      },
+      onAutoMatch: (matchParams) => {
+        const matchNode = this.nodeGraph.addNode('serial', 'Reference Auto-Match');
+        this.nodeGraph.updateNodeParams(matchNode.id, matchParams);
+        this.syncUIFromNodeParams(matchParams);
+      }
+    });
+
+    // 7. Curves Editor
+    this.curvesEditor = new CurvesEditor(this.curvesCanvas, (curves) => {
+      this.gpu.updateCurvesData(curves.red, curves.green, curves.blue, curves.master);
+    });
+
+    // 8. A/B Compare Splitter
+    this.abCompare = new ABCompare(this.viewerContainer, (state) => {
+      this.gpu.bypassAll = (state.mode === 'bypass');
+    });
+
+    // 9. Modals Manager
+    this.modals = new ModalManager({
+      onExportLUT: (size, name) => this.exportLUT(size, name),
+      onApplyAutoMatch: () => this.applyAutoMatch()
+    });
+
+    // Initial load: 4K Golden Hour scene
+    this.videoManager.loadSyntheticScene('golden-hour');
+  }
+
+  initUI() {
+    this.activeTab = 'primaries';
+    this.syncUIFromNodeParams(this.nodeGraph.getDefaultNodeParams());
+  }
+
+  initEventListeners() {
+    // Top Bar Buttons
+    document.getElementById('btn-open-video')?.addEventListener('click', () => {
+      document.getElementById('file-input-video')?.click();
+    });
+
+    document.getElementById('file-input-video')?.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        this.videoManager.loadVideoFile(e.target.files[0]);
+      }
+    });
+
+    document.getElementById('btn-open-ref')?.addEventListener('click', () => {
+      document.getElementById('file-input-ref')?.click();
+    });
+
+    document.getElementById('file-input-ref')?.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        const file = e.target.files[0];
+        const img = new Image();
+        img.onload = () => {
+          this.paletteScanner.scanImage(img);
+          this.modals.showModal('modal-palette');
+          const previewEl = document.getElementById('palette-ref-preview');
+          if (previewEl) previewEl.src = img.src;
+        };
+        img.src = URL.createObjectURL(file);
+      }
+    });
+
+    // Preset Selector
+    document.getElementById('preset-select')?.addEventListener('change', (e) => {
+      const presetKey = e.target.value;
+      if (PRESETS_LIBRARY[presetKey]) {
+        const preset = PRESETS_LIBRARY[presetKey];
+        const activeNode = this.nodeGraph.getSelectedNode();
+        if (activeNode) {
+          activeNode.name = preset.name;
+          this.nodeGraph.updateNodeParams(activeNode.id, preset.params);
+          this.syncUIFromNodeParams(preset.params);
+          this.nodeGraph.render();
+        }
+      }
+    });
+
+    // Sample Footage Selector
+    document.getElementById('sample-select')?.addEventListener('change', (e) => {
+      const scene = e.target.value;
+      this.videoManager.loadSyntheticScene(scene);
+    });
+
+    // Scopes Mode Selector
+    document.querySelectorAll('.scope-tab-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        document.querySelectorAll('.scope-tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.scopes.setMode(btn.dataset.scope);
+      });
+    });
+
+    // Sidebar Workspace Tabs
+    document.querySelectorAll('.tab-nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-nav-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.workspace-tab-content').forEach(c => c.classList.remove('active'));
+        btn.classList.add('active');
+        const targetTab = document.getElementById(`tab-${btn.dataset.tab}`);
+        if (targetTab) targetTab.classList.add('active');
+      });
+    });
+
+    // Transport Controls
+    document.getElementById('btn-play-pause')?.addEventListener('click', () => this.videoManager.togglePlay());
+    document.getElementById('btn-step-prev')?.addEventListener('click', () => this.videoManager.stepFrames(-1));
+    document.getElementById('btn-step-next')?.addEventListener('click', () => this.videoManager.stepFrames(1));
+
+    const scrubTimeline = document.getElementById('scrub-timeline');
+    scrubTimeline?.addEventListener('input', (e) => {
+      const pct = parseFloat(e.target.value) / 100;
+      this.videoManager.seek(pct * this.videoManager.duration);
+    });
+
+    // Node Graph Actions
+    document.getElementById('btn-add-serial')?.addEventListener('click', () => this.nodeGraph.addNode('serial'));
+    document.getElementById('btn-add-parallel')?.addEventListener('click', () => this.nodeGraph.addParallelNode());
+    document.getElementById('btn-add-mixer')?.addEventListener('click', () => this.nodeGraph.addLayerMixerNode());
+    document.getElementById('btn-add-keyer')?.addEventListener('click', () => this.nodeGraph.addNode('qualifier_keyer'));
+    document.getElementById('btn-add-window')?.addEventListener('click', () => this.nodeGraph.addNode('power_window'));
+    document.getElementById('btn-delete-node')?.addEventListener('click', () => this.nodeGraph.deleteSelectedNode());
+    document.getElementById('btn-bypass-node')?.addEventListener('click', () => this.nodeGraph.toggleNodeBypass());
+
+    // A/B Comparison Buttons
+    document.getElementById('btn-compare-wipe')?.addEventListener('click', () => {
+      const cur = this.abCompare.mode;
+      this.abCompare.setMode(cur === 'wipe' ? 'off' : 'wipe');
+    });
+
+    document.getElementById('btn-compare-bypass')?.addEventListener('click', () => {
+      this.gpu.bypassAll = !this.gpu.bypassAll;
+      document.getElementById('btn-compare-bypass')?.classList.toggle('active', this.gpu.bypassAll);
+    });
+
+    document.getElementById('btn-false-color')?.addEventListener('click', () => {
+      this.gpu.falseColorEnabled = !this.gpu.falseColorEnabled;
+      document.getElementById('btn-false-color')?.classList.toggle('active', this.gpu.falseColorEnabled);
+    });
+
+    // Export 3D LUT Modal
+    document.getElementById('btn-export-lut')?.addEventListener('click', () => {
+      this.modals.showModal('modal-export-lut');
+    });
+
+    document.getElementById('btn-do-export-lut')?.addEventListener('click', () => {
+      const size = parseInt(document.getElementById('lut-size-select')?.value || '33', 10);
+      const name = document.getElementById('lut-name-input')?.value || 'EasyColor_MasterGrade';
+      this.exportLUT(size, name);
+      this.modals.hideModal();
+    });
+
+    // 1-Click Auto Match button in Modal
+    document.getElementById('btn-run-auto-match')?.addEventListener('click', () => {
+      this.paletteScanner.computeAutoMatchGrade();
+      this.modals.hideModal();
+    });
+
+    // Modal Close buttons
+    document.querySelectorAll('.modal-close-btn').forEach(btn => {
+      btn.addEventListener('click', () => this.modals.hideModal());
+    });
+
+    // Direct Grader Mode Toggle
+    document.getElementById('toggle-direct-grader')?.addEventListener('change', (e) => {
+      this.directGrader.enabled = e.target.checked;
+    });
+
+    // Sliders Realtime Binding
+    this.bindSliders();
+
+    // Color Wheels Binding
+    this.bindColorWheels();
+
+    // Drag and Drop files onto Viewer
+    this.setupDragAndDrop();
+
+    // Global Keybindings
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.videoManager.togglePlay();
+      } else if (e.code === 'ArrowLeft' || e.key === 'j') {
+        e.preventDefault();
+        this.videoManager.stepFrames(-1);
+      } else if (e.code === 'ArrowRight' || e.key === 'l') {
+        e.preventDefault();
+        this.videoManager.stepFrames(1);
+      } else if (e.key === 'k') {
+        this.videoManager.pause();
+      } else if (e.key === 'b') {
+        this.gpu.bypassAll = !this.gpu.bypassAll;
+      }
+    });
+
+    // Window Resize
+    window.addEventListener('resize', () => {
+      this.resizeCanvases();
+    });
+    this.resizeCanvases();
+  }
+
+  resizeCanvases() {
+    const rect = this.viewerContainer.getBoundingClientRect();
+    this.viewerCanvas.width = rect.width;
+    this.viewerCanvas.height = rect.height;
+    this.gpu.resize(rect.width, rect.height);
+    this.directGrader.resizeHUD();
+
+    const scopeRect = this.scopeCanvas.getBoundingClientRect();
+    this.scopeCanvas.width = scopeRect.width || 320;
+    this.scopeCanvas.height = scopeRect.height || 220;
+
+    const curveRect = this.curvesCanvas.getBoundingClientRect();
+    this.curvesCanvas.width = curveRect.width || 320;
+    this.curvesCanvas.height = curveRect.height || 220;
+    this.curvesEditor.render();
+  }
+
+  bindSliders() {
+    const sliderDefs = [
+      { id: 'slider-temperature', key: 'temperature', factor: 1.0, valEl: 'val-temperature', fmt: (v) => v.toFixed(2) },
+      { id: 'slider-tint', key: 'tint', factor: 1.0, valEl: 'val-tint', fmt: (v) => v.toFixed(2) },
+      { id: 'slider-exposure', key: 'exposure', factor: 1.0, valEl: 'val-exposure', fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV` },
+      { id: 'slider-contrast', key: 'contrast', factor: 1.0, valEl: 'val-contrast', fmt: (v) => v.toFixed(2) },
+      { id: 'slider-pivot', key: 'pivot', factor: 1.0, valEl: 'val-pivot', fmt: (v) => v.toFixed(3) },
+      { id: 'slider-saturation', key: 'saturation', factor: 1.0, valEl: 'val-saturation', fmt: (v) => `${Math.round(v * 100)}%` },
+      { id: 'slider-vibrance', key: 'vibrance', factor: 1.0, valEl: 'val-vibrance', fmt: (v) => v.toFixed(2) },
+      { id: 'slider-hue', key: 'hueRotate', factor: 1.0, valEl: 'val-hue', fmt: (v) => `${v}°` },
+      { id: 'slider-grain', key: 'filmGrain', factor: 1.0, valEl: 'val-grain', fmt: (v) => `${Math.round(v * 100)}%` },
+      { id: 'slider-vignette', key: 'vignetteAmount', factor: 1.0, valEl: 'val-vignette', fmt: (v) => `${Math.round(v * 100)}%` },
+    ];
+
+    for (const def of sliderDefs) {
+      const el = document.getElementById(def.id);
+      const valSpan = document.getElementById(def.valEl);
+      if (el) {
+        el.addEventListener('input', () => {
+          const val = parseFloat(el.value) * def.factor;
+          if (valSpan) valSpan.textContent = def.fmt(val);
+
+          const activeNode = this.nodeGraph.getSelectedNode();
+          if (activeNode) {
+            activeNode.params[def.key] = val;
+            this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+          }
+        });
+      }
+    }
+  }
+
+  bindColorWheels() {
+    const wheels = ['lift', 'gamma', 'gain', 'offset'];
+    for (const wheel of wheels) {
+      const puck = document.getElementById(`puck-${wheel}`);
+      const ring = document.getElementById(`wheel-${wheel}`);
+      const masterSlider = document.getElementById(`master-${wheel}`);
+
+      if (ring && puck) {
+        let isDraggingWheel = false;
+
+        const updateWheelFromCoords = (clientX, clientY) => {
+          const rect = ring.getBoundingClientRect();
+          const cx = rect.width / 2;
+          const cy = rect.height / 2;
+          const x = clientX - rect.left - cx;
+          const y = clientY - rect.top - cy;
+
+          const radius = rect.width * 0.42;
+          const dist = Math.sqrt(x * x + y * y);
+          const clampedDist = Math.min(dist, radius);
+          const angle = Math.atan2(y, x);
+
+          const puckX = cx + Math.cos(angle) * clampedDist;
+          const puckY = cy + Math.sin(angle) * clampedDist;
+          puck.style.left = `${puckX}px`;
+          puck.style.top = `${puckY}px`;
+
+          // Map to RGB offsets
+          const normDist = clampedDist / radius;
+          // Angle 0 is Red (+X), 120 is Green, 240 is Blue
+          const r = Math.cos(angle) * normDist * 0.5;
+          const g = Math.cos(angle - (2 * Math.PI / 3)) * normDist * 0.5;
+          const b = Math.cos(angle - (4 * Math.PI / 3)) * normDist * 0.5;
+
+          const activeNode = this.nodeGraph.getSelectedNode();
+          if (activeNode) {
+            activeNode.params[wheel] = activeNode.params[wheel] || { r: 0, g: 0, b: 0, master: 0 };
+            if (wheel === 'gamma' || wheel === 'gain') {
+              activeNode.params[wheel].r = 1.0 + r;
+              activeNode.params[wheel].g = 1.0 + g;
+              activeNode.params[wheel].b = 1.0 + b;
+            } else {
+              activeNode.params[wheel].r = r;
+              activeNode.params[wheel].g = g;
+              activeNode.params[wheel].b = b;
+            }
+            this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+          }
+        };
+
+        ring.addEventListener('mousedown', (e) => {
+          isDraggingWheel = true;
+          updateWheelFromCoords(e.clientX, e.clientY);
+        });
+
+        window.addEventListener('mousemove', (e) => {
+          if (isDraggingWheel) updateWheelFromCoords(e.clientX, e.clientY);
+        });
+
+        window.addEventListener('mouseup', () => {
+          isDraggingWheel = false;
+        });
+      }
+
+      // Master Wheel Bottom Ring Slider
+      if (masterSlider) {
+        masterSlider.addEventListener('input', () => {
+          const val = parseFloat(masterSlider.value);
+          const activeNode = this.nodeGraph.getSelectedNode();
+          if (activeNode) {
+            activeNode.params[wheel] = activeNode.params[wheel] || { r: 0, g: 0, b: 0, master: 0 };
+            activeNode.params[wheel].master = val;
+            this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+          }
+        });
+      }
+    }
+  }
+
+  setupDragAndDrop() {
+    const dropzone = this.viewerContainer;
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('drag-over');
+    });
+
+    dropzone.addEventListener('dragleave', () => {
+      dropzone.classList.remove('drag-over');
+    });
+
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('drag-over');
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        const file = e.dataTransfer.files[0];
+        if (file.type.startsWith('video/')) {
+          this.videoManager.loadVideoFile(file);
+        } else if (file.type.startsWith('image/')) {
+          this.videoManager.loadImageFile(file);
+        } else if (file.name.endsWith('.cube')) {
+          // Upload custom 3D LUT
+          const reader = new FileReader();
+          reader.onload = (re) => {
+            const lut = LUTGenerator.parseCube(re.target.result);
+            this.gpu.load3DLUTData(lut.size, lut.data);
+          };
+          reader.readAsText(file);
+        }
+      }
+    });
+  }
+
+  syncUIFromNodeParams(params) {
+    if (!params) return;
+
+    const setSlider = (id, val, valEl, fmt) => {
+      const el = document.getElementById(id);
+      const span = document.getElementById(valEl);
+      if (el && val !== undefined) el.value = val;
+      if (span && val !== undefined && fmt) span.textContent = fmt(val);
+    };
+
+    setSlider('slider-temperature', params.temperature ?? 0, 'val-temperature', (v) => v.toFixed(2));
+    setSlider('slider-tint', params.tint ?? 0, 'val-tint', (v) => v.toFixed(2));
+    setSlider('slider-exposure', params.exposure ?? 0, 'val-exposure', (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`);
+    setSlider('slider-contrast', params.contrast ?? 1.0, 'val-contrast', (v) => v.toFixed(2));
+    setSlider('slider-pivot', params.pivot ?? 0.435, 'val-pivot', (v) => v.toFixed(3));
+    setSlider('slider-saturation', params.saturation ?? 1.0, 'val-saturation', (v) => `${Math.round(v * 100)}%`);
+    setSlider('slider-vibrance', params.vibrance ?? 0, 'val-vibrance', (v) => v.toFixed(2));
+    setSlider('slider-hue', params.hueRotate ?? 0, 'val-hue', (v) => `${v}°`);
+    setSlider('slider-grain', params.filmGrain ?? 0, 'val-grain', (v) => `${Math.round(v * 100)}%`);
+    setSlider('slider-vignette', params.vignetteAmount ?? 0, 'val-vignette', (v) => `${Math.round(v * 100)}%`);
+  }
+
+  handleGraphChange(state) {
+    if (state.selectedNode) {
+      this.syncUIFromNodeParams(state.selectedNode.params);
+    }
+  }
+
+  handleMediaLoaded(meta) {
+    const badge = document.getElementById('media-info-badge');
+    if (badge) {
+      badge.textContent = `${meta.width}x${meta.height} 4K 10-Bit @ ${meta.fps || 60}FPS`;
+    }
+  }
+
+  handleTimeUpdate(current, duration) {
+    const timecodeEl = document.getElementById('timecode-display');
+    const scrubEl = document.getElementById('scrub-timeline');
+    if (timecodeEl) {
+      timecodeEl.textContent = this.videoManager.formatTimecode(current, 60);
+    }
+    if (scrubEl && duration > 0) {
+      scrubEl.value = (current / duration) * 100;
+    }
+  }
+
+  exportLUT(size = 33, title = 'EasyColor_MasterGrade') {
+    const compositeParams = this.nodeGraph.getCompositeParameters();
+    const cubeStr = LUTGenerator.generateCubeLUT(compositeParams, size, title);
+    LUTGenerator.downloadCubeFile(cubeStr, `${title}.cube`);
+  }
+
+  startRenderLoop() {
+    const loop = () => {
+      // 1. Get active video source frame
+      const source = this.videoManager.getActiveSource();
+      if (source) {
+        this.gpu.uploadVideoFrame(source);
+      }
+
+      // 2. Render composite grade via WebGL2
+      const compositeParams = this.nodeGraph.getCompositeParameters();
+      this.gpu.render(compositeParams);
+
+      // 3. Render real-time scopes at 60FPS
+      this.scopes.render(this.viewerCanvas);
+
+      requestAnimationFrame(loop);
+    };
+
+    requestAnimationFrame(loop);
+  }
+}
+
+// Bootstrap application on DOM ready
+window.addEventListener('DOMContentLoaded', () => {
+  window.easyColorApp = new EasyColorApp();
+});

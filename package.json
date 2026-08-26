@@ -1,0 +1,26 @@
+{
+  "name": "easycolor",
+  "version": "1.0.0",
+  "description": "In-browser GPU-accelerated 4K 10-bit color grading studio with CineDream point-and-click and DaVinci Resolve node graph",
+  "main": "index.html",
+  "scripts": {
+    "start": "python3 server.py 8080",
+    "deploy:gh-pages": "bash deploy-to-github.sh"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Flatterland/EasyColor.git"
+  },
+  "keywords": [
+    "color-grading",
+    "cinedream",
+    "davinci-resolve",
+    "webgpu",
+    "webgl2",
+    "lut",
+    "premiere-pro",
+    "video-editor"
+  ],
+  "author": "Antigravity",
+  "license": "MIT"
+}

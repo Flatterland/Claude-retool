@@ -1,0 +1,26 @@
+{
+  "id": "com.easycolor.studio",
+  "name": "EasyColor Studio",
+  "version": "1.0.0",
+  "main": "index.html",
+  "host": [
+    {
+      "app": "PPRO",
+      "minVersion": "22.0.0"
+    }
+  ],
+  "entrypoints": [
+    {
+      "type": "panel",
+      "id": "easycolor.panel",
+      "name": "EasyColor Color Grading",
+      "main": "index.html",
+      "minimumSize": { "width": 800, "height": 600 }
+    }
+  ],
+  "permissions": [
+    "localFileSystem",
+    "clipboard",
+    "network"
+  ]
+}

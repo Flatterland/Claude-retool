@@ -423,6 +423,8 @@ export class GPUEngine {
         c = convertLogC3ToRec709(c);
       }
 
+      vec3 inNode = c; // Base developed color before adjustments
+
       // 2. Exposure & White Balance
       c = applyExposure(c, u_temperatureTint.z);
       c = applyWhiteBalance(c, u_temperatureTint.x, u_temperatureTint.y);
@@ -456,11 +458,11 @@ export class GPUEngine {
       }
 
       // Calculate Qualifiers & Masks
-      float qualMatte = calculateQualifierMatte(baseColor.rgb);
+      float qualMatte = calculateQualifierMatte(inNode);
       float maskMatte = calculateMask(v_texCoord);
       float totalMatte = qualMatte * maskMatte;
 
-      c = mix(baseColor.rgb, c, totalMatte);
+      c = mix(inNode, c, totalMatte);
 
       if (u_showQualifierMatte && u_useQualifier) {
         fragColor = vec4(vec3(qualMatte), 1.0);

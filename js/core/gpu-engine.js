@@ -158,6 +158,7 @@ export class GPUEngine {
     uniform float u_halationRadius;
 
     // Film Effects
+    uniform float u_filmDensity;
     uniform float u_filmGrain;
     uniform float u_grainTime;
     uniform float u_vignetteAmount;
@@ -471,6 +472,15 @@ export class GPUEngine {
         c = applyHalation(c, v_texCoord);
       }
 
+      // 11. Subtractive Film Density
+      if (u_filmDensity > 0.0) {
+        float maxC = max(c.r, max(c.g, c.b));
+        float minC = min(c.r, min(c.g, c.b));
+        float sat = (maxC - minC) / (maxC + 0.001);
+        float densityFactor = 1.0 - (sat * u_filmDensity * 0.35);
+        c *= densityFactor;
+      }
+
       // 11. Film Grain
       if (u_filmGrain > 0.0) {
         float luma = getLuma(c);
@@ -571,6 +581,7 @@ export class GPUEngine {
       halationAmount: gl.getUniformLocation(p, 'u_halationAmount'),
       halationThreshold: gl.getUniformLocation(p, 'u_halationThreshold'),
       halationRadius: gl.getUniformLocation(p, 'u_halationRadius'),
+      filmDensity: gl.getUniformLocation(p, 'u_filmDensity'),
       filmGrain: gl.getUniformLocation(p, 'u_filmGrain'),
       grainTime: gl.getUniformLocation(p, 'u_grainTime'),
       vignetteAmount: gl.getUniformLocation(p, 'u_vignetteAmount'),
@@ -850,7 +861,8 @@ export class GPUEngine {
     gl.uniform1f(this.uniforms.halationThreshold, params.halationThreshold ?? 0.65);
     gl.uniform1f(this.uniforms.halationRadius, params.halationRadius ?? 1.0);
 
-    // Film Grain & Vignette
+    // Film Density, Grain & Vignette
+    gl.uniform1f(this.uniforms.filmDensity, params.filmDensity ?? 0.0);
     gl.uniform1f(this.uniforms.filmGrain, params.filmGrain ?? 0.0);
     gl.uniform1f(this.uniforms.grainTime, this.grainTime);
     gl.uniform1f(this.uniforms.vignetteAmount, params.vignetteAmount ?? 0.0);

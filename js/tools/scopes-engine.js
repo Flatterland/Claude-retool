@@ -1,5 +1,5 @@
 /**
- * EasyColor - Real-time 60FPS Scopes Engine
+ * EasyColor - Real-time 60FPS Scopes Engine with CineDream Direct On-Scope Grading
  * High-performance Waveform, Vectorscope with Skin Tone line, RGB Parade, and Histogram.
  */
 
@@ -10,15 +10,47 @@ export class ScopesEngine {
     this.mode = options.mode || 'waveform'; // 'waveform' | 'vectorscope' | 'parade' | 'histogram'
     this.skinToneLine = true;
     this.intensity = 0.7;
+    this.onScopeGrade = options.onScopeGrade || (() => {});
 
     this.sampleCanvas = document.createElement('canvas');
     this.sampleCanvas.width = 160;
     this.sampleCanvas.height = 90;
     this.sampleCtx = this.sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+    this.isDragging = false;
+    this.lastMouseY = 0;
+
+    this.setupDirectOnScopeGrading();
   }
 
   setMode(mode) {
     this.mode = mode;
+  }
+
+  setupDirectOnScopeGrading() {
+    this.canvas.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      this.isDragging = true;
+      this.lastMouseY = e.clientY;
+      this.canvas.style.cursor = 'ns-resize';
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!this.isDragging) return;
+      const deltaY = this.lastMouseY - e.clientY;
+      this.lastMouseY = e.clientY;
+
+      const sensitivity = 0.015;
+      const expDelta = deltaY * sensitivity;
+      this.onScopeGrade({ type: 'exposure', delta: expDelta });
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (this.isDragging) {
+        this.isDragging = false;
+        this.canvas.style.cursor = 'crosshair';
+      }
+    });
   }
 
   render(sourceCanvas) {
@@ -58,203 +90,163 @@ export class ScopesEngine {
     for (const ire of ireMarks) {
       const y = h - (ire / 100) * (h - 20) - 10;
       ctx.beginPath();
-      ctx.moveTo(30, y);
+      ctx.moveTo(0, y);
       ctx.lineTo(w, y);
       ctx.stroke();
-      ctx.fillText(`${ire}`, 5, y + 3);
+      ctx.fillText(`${ire}`, 4, y - 2);
     }
 
-    // Draw Luma Waveform trace
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
-    const xStep = (w - 30) / sw;
-    const yMax = h - 20;
+    // Interactive Scope Hint
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.4)';
+    ctx.font = '9px system-ui, sans-serif';
+    ctx.fillText('⚡ Drag Scope: Adjust Exposure', w - 145, 12);
 
-    for (let x = 0; x < sw; x++) {
-      const screenX = 30 + x * xStep;
-      for (let y = 0; y < sh; y++) {
-        const idx = (y * sw + x) * 4;
-        const r = data[idx] / 255;
-        const g = data[idx + 1] / 255;
-        const b = data[idx + 2] / 255;
-        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    // Plot waveform pixels
+    ctx.fillStyle = 'rgba(34, 197, 94, 0.25)'; // Phosphor green
+    const totalPixels = sw * sh;
+    for (let i = 0; i < totalPixels; i++) {
+      const idx = i * 4;
+      const r = data[idx + 0];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
 
-        const screenY = h - lum * yMax - 10;
-        ctx.fillRect(screenX, screenY, 1.5, 1.5);
-      }
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const x = (i % sw) * (w / sw);
+      const y = h - (luma / 255) * (h - 20) - 10;
+
+      ctx.fillRect(x, y, 1.5, 1.5);
     }
   }
 
   drawVectorscope(ctx, data, sw, sh, w, h) {
-    const cx = w * 0.5;
-    const cy = h * 0.5;
-    const radius = Math.min(w, h) * 0.42;
+    const cx = w / 2;
+    const cy = h / 2;
+    const radius = Math.min(cx, cy) - 15;
 
-    // Draw outer graticule ring
+    // Draw Graticule Ring
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius * 0.75, 0, Math.PI * 2);
-    ctx.strokeStyle = '#151c28';
-    ctx.stroke();
-
-    // Center Cross
-    ctx.strokeStyle = '#334155';
-    ctx.beginPath();
-    ctx.moveTo(cx - 10, cy); ctx.lineTo(cx + 10, cy);
-    ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy + 10);
-    ctx.stroke();
-
-    // Color Targets (R, G, B, Cy, Mg, Yl at 75% saturation)
+    // 75% Target Boxes (R, Mg, B, Cy, G, Yl)
     const targets = [
-      { label: 'R', angle: 103, color: '#ef4444' },
-      { label: 'Mg', angle: 60, color: '#ec4899' },
-      { label: 'B', angle: 347, color: '#3b82f6' },
-      { label: 'Cy', angle: 283, color: '#06b6d4' },
-      { label: 'G', angle: 240, color: '#22c55e' },
-      { label: 'Yl', angle: 167, color: '#eab308' }
+      { name: 'R', angle: 104 * Math.PI / 180, color: '#ef4444' },
+      { name: 'Mg', angle: 161 * Math.PI / 180, color: '#ec4899' },
+      { name: 'B', angle: 224 * Math.PI / 180, color: '#3b82f6' },
+      { name: 'Cy', angle: 284 * Math.PI / 180, color: '#06b6d4' },
+      { name: 'G', angle: 341 * Math.PI / 180, color: '#22c55e' },
+      { name: 'Yl', angle: 44 * Math.PI / 180, color: '#eab308' },
     ];
 
-    ctx.font = '10px sans-serif';
+    ctx.font = 'bold 9px monospace';
     for (const t of targets) {
-      const rad = (t.angle * Math.PI) / 180;
-      const tx = cx + Math.cos(rad) * (radius * 0.75);
-      const ty = cy - Math.sin(rad) * (radius * 0.75);
-
+      const tx = cx + Math.cos(t.angle) * radius * 0.75;
+      const ty = cy - Math.sin(t.angle) * radius * 0.75;
       ctx.strokeStyle = t.color;
       ctx.strokeRect(tx - 4, ty - 4, 8, 8);
       ctx.fillStyle = t.color;
-      ctx.fillText(t.label, tx + 6, ty + 3);
+      ctx.fillText(t.name, tx + 6, ty + 3);
     }
 
-    // Skin Tone Line ("I-Line" at 123 degrees)
+    // Skin Tone Indicator (I-Line) at ~123 degrees
     if (this.skinToneLine) {
-      const skinRad = (123 * Math.PI) / 180;
-      const sx = cx + Math.cos(skinRad) * radius;
-      const sy = cy - Math.sin(skinRad) * radius;
-
-      ctx.strokeStyle = 'rgba(244, 114, 182, 0.7)';
+      const skinAngle = 123 * Math.PI / 180;
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.75)'; // Rose skin tone guide line
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
       ctx.moveTo(cx, cy);
-      ctx.lineTo(sx, sy);
+      ctx.lineTo(cx + Math.cos(skinAngle) * radius, cy - Math.sin(skinAngle) * radius);
       ctx.stroke();
       ctx.setLineDash([]);
-
-      ctx.fillStyle = '#f472b6';
-      ctx.fillText('SKIN TONE', sx - 40, sy - 6);
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillText('SKIN TONE', cx + Math.cos(skinAngle) * radius * 0.6 + 6, cy - Math.sin(skinAngle) * radius * 0.6);
     }
 
-    // Vectorscope Chrominance Data Trace (Cb/Cr or U/V)
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
+    // Plot Chrominance UV points
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.3)';
+    const totalPixels = sw * sh;
+    for (let i = 0; i < totalPixels; i += 2) {
+      const idx = i * 4;
+      const r = data[idx + 0] / 255;
+      const g = data[idx + 1] / 255;
+      const b = data[idx + 2] / 255;
 
-      // YUV / Rec.709 Chroma calculation
       const u = -0.14713 * r - 0.28886 * g + 0.436 * b;
       const v = 0.615 * r - 0.51499 * g - 0.10001 * b;
 
-      const px = cx + u * (radius * 0.015);
-      const py = cy - v * (radius * 0.015);
+      const px = cx + u * radius * 2.2;
+      const py = cy - v * radius * 2.2;
 
-      ctx.fillRect(px, py, 1.2, 1.2);
+      ctx.fillRect(px, py, 1.5, 1.5);
     }
   }
 
   drawParade(ctx, data, sw, sh, w, h) {
     const colW = w / 3;
-    const yMax = h - 20;
+    const channels = [
+      { name: 'RED', color: '#ef4444', off: 0 },
+      { name: 'GREEN', color: '#22c55e', off: 1 },
+      { name: 'BLUE', color: '#3b82f6', off: 2 }
+    ];
 
-    // Draw grid columns
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(colW, 0); ctx.lineTo(colW, h);
-    ctx.moveTo(colW * 2, 0); ctx.lineTo(colW * 2, h);
-    ctx.stroke();
+    for (let c = 0; c < 3; c++) {
+      const ch = channels[c];
+      const startX = c * colW;
 
-    // Channel Titles
-    ctx.font = 'bold 11px sans-serif';
-    ctx.fillStyle = '#ef4444';
-    ctx.fillText('RED', 10, 16);
-    ctx.fillStyle = '#22c55e';
-    ctx.fillText('GREEN', colW + 10, 16);
-    ctx.fillStyle = '#3b82f6';
-    ctx.fillText('BLUE', colW * 2 + 10, 16);
+      ctx.strokeStyle = '#1e293b';
+      ctx.strokeRect(startX, 0, colW, h);
 
-    const xStep = colW / sw;
+      ctx.fillStyle = ch.color;
+      ctx.font = 'bold 9px monospace';
+      ctx.fillText(ch.name, startX + 6, 14);
 
-    for (let x = 0; x < sw; x++) {
-      for (let y = 0; y < sh; y++) {
-        const idx = (y * sw + x) * 4;
-        const r = data[idx] / 255;
-        const g = data[idx + 1] / 255;
-        const b = data[idx + 2] / 255;
-
-        // Red channel
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.15)';
-        ctx.fillRect(x * xStep, h - r * yMax - 10, 1.5, 1.5);
-
-        // Green channel
-        ctx.fillStyle = 'rgba(34, 197, 94, 0.15)';
-        ctx.fillRect(colW + x * xStep, h - g * yMax - 10, 1.5, 1.5);
-
-        // Blue channel
-        ctx.fillStyle = 'rgba(59, 130, 246, 0.15)';
-        ctx.fillRect(colW * 2 + x * xStep, h - b * yMax - 10, 1.5, 1.5);
+      ctx.fillStyle = ch.color + '44';
+      const totalPixels = sw * sh;
+      for (let i = 0; i < totalPixels; i += 2) {
+        const val = data[i * 4 + ch.off];
+        const x = startX + (i % sw) * (colW / sw);
+        const y = h - (val / 255) * (h - 20) - 10;
+        ctx.fillRect(x, y, 1.5, 1.5);
       }
     }
   }
 
   drawHistogram(ctx, data, sw, sh, w, h) {
-    const binsR = new Uint32Array(256);
-    const binsG = new Uint32Array(256);
-    const binsB = new Uint32Array(256);
+    const histR = new Uint32Array(256);
+    const histG = new Uint32Array(256);
+    const histB = new Uint32Array(256);
 
-    for (let i = 0; i < data.length; i += 4) {
-      binsR[data[i]]++;
-      binsG[data[i + 1]]++;
-      binsB[data[i + 2]]++;
+    const total = sw * sh;
+    for (let i = 0; i < total; i++) {
+      histR[data[i * 4 + 0]]++;
+      histG[data[i * 4 + 1]]++;
+      histB[data[i * 4 + 2]]++;
     }
 
-    let maxBin = 1;
+    let maxCount = 1;
     for (let i = 0; i < 256; i++) {
-      maxBin = Math.max(maxBin, binsR[i], binsG[i], binsB[i]);
+      if (histR[i] > maxCount) maxCount = histR[i];
+      if (histG[i] > maxCount) maxCount = histG[i];
+      if (histB[i] > maxCount) maxCount = histB[i];
     }
 
     const binW = w / 256;
-    const chartH = h - 20;
-
-    // Draw R, G, B bins
-    ctx.globalCompositeOperation = 'screen';
-
-    // Red
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.7)';
     for (let i = 0; i < 256; i++) {
-      const bh = (binsR[i] / maxBin) * chartH;
-      ctx.fillRect(i * binW, h - bh - 10, binW, bh);
-    }
+      const hR = (histR[i] / maxCount) * (h - 20);
+      const hG = (histG[i] / maxCount) * (h - 20);
+      const hB = (histB[i] / maxCount) * (h - 20);
 
-    // Green
-    ctx.fillStyle = 'rgba(34, 197, 94, 0.7)';
-    for (let i = 0; i < 256; i++) {
-      const bh = (binsG[i] / maxBin) * chartH;
-      ctx.fillRect(i * binW, h - bh - 10, binW, bh);
-    }
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.4)';
+      ctx.fillRect(i * binW, h - hR, binW, hR);
 
-    // Blue
-    ctx.fillStyle = 'rgba(59, 130, 246, 0.7)';
-    for (let i = 0; i < 256; i++) {
-      const bh = (binsB[i] / maxBin) * chartH;
-      ctx.fillRect(i * binW, h - bh - 10, binW, bh);
-    }
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.4)';
+      ctx.fillRect(i * binW, h - hG, binW, hG);
 
-    ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.4)';
+      ctx.fillRect(i * binW, h - hB, binW, hB);
+    }
   }
 }

@@ -46,6 +46,7 @@ export class NodeGraph {
       shadowsColor: { r: 1, g: 1, b: 1 },
       highlightsColor: { r: 1, g: 1, b: 1 },
       filmGrain: 0.0,
+      filmDensity: 0.0,
       halationAmount: 0.0,
       halationThreshold: 0.65,
       halationRadius: 1.0,
@@ -374,6 +375,7 @@ export class NodeGraph {
       composite.highlights.b += p.highlights?.b || 0;
 
       composite.filmGrain = Math.max(composite.filmGrain, p.filmGrain || 0);
+      composite.filmDensity = Math.max(composite.filmDensity, p.filmDensity || 0);
       composite.halationAmount = Math.max(composite.halationAmount, p.halationAmount || 0);
       composite.vignetteAmount = Math.max(composite.vignetteAmount, p.vignetteAmount || 0);
 

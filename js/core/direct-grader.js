@@ -119,11 +119,15 @@ export class DirectGrader {
         e.preventDefault();
         this.setTool('tonal');
         this.updateToolUI('tonal');
+      } else if (e.shiftKey && (e.key === 'S' || e.key === 's')) {
+        e.preventDefault();
+        this.setTool('tonal');
+        this.updateToolUI('tonal');
       } else if (e.key === 'h' || e.key === 'H') {
         e.preventDefault();
         this.setTool('hsl');
         this.updateToolUI('hsl');
-      } else if (e.key === 't' || e.key === 'T') {
+      } else if (e.key === 'w' || e.key === 'W' || e.key === 't' || e.key === 'T') {
         e.preventDefault();
         this.setTool('temp-tint');
         this.updateToolUI('temp-tint');
@@ -135,6 +139,10 @@ export class DirectGrader {
         e.preventDefault();
         this.setTool('exposure');
         this.updateToolUI('exposure');
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        this.setTool('saturation');
+        this.updateToolUI('saturation');
       }
 
       if (this.isDragging) {

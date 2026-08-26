@@ -81,8 +81,19 @@ class EasyColorApp {
     this.directGrader.setPowerWindowRef(this.powerWindow);
     this.directGrader.attachToContainer(this.viewerContainer);
 
-    // 6. Scopes Engine
-    this.scopes = new ScopesEngine(this.scopeCanvas, { mode: 'waveform' });
+    // 6. Scopes Engine with CineDream Direct On-Scope Dragging
+    this.scopes = new ScopesEngine(this.scopeCanvas, {
+      mode: 'waveform',
+      onScopeGrade: (event) => {
+        const activeNode = this.nodeGraph.getSelectedNode();
+        if (activeNode && event.type === 'exposure') {
+          activeNode.params.exposure = (activeNode.params.exposure || 0) + event.delta;
+          this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+          this.syncUIFromNodeParams(activeNode.params);
+          this.historyManager?.push('Scope Drag: Exposure', this.nodeGraph.getSnapshot(), true);
+        }
+      }
+    });
 
     // 7. Palette Scanner
     this.paletteScanner = new PaletteScanner({
@@ -467,22 +478,68 @@ class EasyColorApp {
     // Drag and Drop files onto Viewer & Window
     this.setupDragAndDrop();
 
-    // Global Keybindings
+    // Film Tab Preset Select (CineDream Look Panel)
+    document.getElementById('film-tab-preset-select')?.addEventListener('change', (e) => {
+      const presetKey = e.target.value;
+      if (PRESETS_LIBRARY[presetKey]) {
+        const preset = PRESETS_LIBRARY[presetKey];
+        const activeNode = this.nodeGraph.getSelectedNode();
+        if (activeNode) {
+          activeNode.name = preset.name;
+          this.nodeGraph.updateNodeParams(activeNode.id, preset.params);
+          this.syncUIFromNodeParams(preset.params);
+          this.nodeGraph.render();
+          this.historyManager.push(`Apply Film Look: ${preset.name}`, this.nodeGraph.getSnapshot());
+        }
+      }
+    });
+
+    // 3-Stage CineDream Workflow Switcher (1: Base, 2: Match, 3: Look)
+    const switchWorkflowStage = (stage) => {
+      const tabMap = {
+        '1': 'primaries',
+        '2': 'palette',
+        '3': 'look',
+        'base': 'primaries',
+        'match': 'palette',
+        'look': 'look'
+      };
+      const targetTab = tabMap[stage];
+      if (targetTab) {
+        if (targetTab === 'palette') {
+          this.modals.showModal('modal-palette');
+        } else {
+          document.querySelectorAll('.tab-nav-btn').forEach(b => b.classList.remove('active'));
+          document.querySelectorAll('.workspace-tab-content').forEach(c => c.classList.remove('active'));
+          const btn = document.querySelector(`.tab-nav-btn[data-tab="${targetTab}"]`);
+          const pane = document.getElementById(`tab-${targetTab}`);
+          if (btn) btn.classList.add('active');
+          if (pane) pane.classList.add('active');
+          this.activeTab = targetTab;
+        }
+      }
+    };
+
+    // Global Keybindings (CineDream Parity: Space, J/K/L, B, 1/2/3)
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
       if (e.code === 'Space') {
         e.preventDefault();
         this.videoManager.togglePlay();
-      } else if (e.code === 'ArrowLeft' || e.key === 'j') {
+      } else if (e.code === 'ArrowLeft' || e.key === 'j' || e.key === 'J') {
         e.preventDefault();
         this.videoManager.stepFrames(-1);
-      } else if (e.code === 'ArrowRight' || e.key === 'l') {
+      } else if (e.code === 'ArrowRight' || e.key === 'l' || e.key === 'L') {
         e.preventDefault();
         this.videoManager.stepFrames(1);
-      } else if (e.key === 'k') {
+      } else if (e.key === 'k' || e.key === 'K') {
         this.videoManager.pause();
-      } else if (e.key === 'b') {
+      } else if (e.key === 'b' || e.key === 'B') {
         this.gpu.bypassAll = !this.gpu.bypassAll;
+        document.getElementById('btn-compare-bypass')?.classList.toggle('active', this.gpu.bypassAll);
+      } else if ((e.key === '1' || e.key === '2' || e.key === '3') && !e.shiftKey) {
+        e.preventDefault();
+        switchWorkflowStage(e.key);
       }
     });
 
@@ -607,6 +664,7 @@ class EasyColorApp {
       { id: 'slider-vibrance', key: 'vibrance', factor: 1.0, valEl: 'val-vibrance', fmt: (v) => v.toFixed(2) },
       { id: 'slider-hue', key: 'hueRotate', factor: 1.0, valEl: 'val-hue', fmt: (v) => `${v}°` },
       { id: 'slider-grain', key: 'filmGrain', factor: 1.0, valEl: 'val-grain', fmt: (v) => `${Math.round(v * 100)}%` },
+      { id: 'slider-film-density', key: 'filmDensity', factor: 1.0, valEl: 'val-film-density', fmt: (v) => `${Math.round(v * 100)}%` },
       { id: 'slider-halation', key: 'halationAmount', factor: 1.0, valEl: 'val-halation', fmt: (v) => `${Math.round(v * 100)}%` },
       { id: 'slider-vignette', key: 'vignetteAmount', factor: 1.0, valEl: 'val-vignette', fmt: (v) => `${Math.round(v * 100)}%` },
     ];
@@ -827,6 +885,7 @@ class EasyColorApp {
     setSlider('slider-vibrance', params.vibrance ?? 0, 'val-vibrance', (v) => v.toFixed(2));
     setSlider('slider-hue', params.hueRotate ?? 0, 'val-hue', (v) => `${v}°`);
     setSlider('slider-grain', params.filmGrain ?? 0, 'val-grain', (v) => `${Math.round(v * 100)}%`);
+    setSlider('slider-film-density', params.filmDensity ?? 0, 'val-film-density', (v) => `${Math.round(v * 100)}%`);
     setSlider('slider-halation', params.halationAmount ?? 0, 'val-halation', (v) => `${Math.round(v * 100)}%`);
     setSlider('slider-vignette', params.vignetteAmount ?? 0, 'val-vignette', (v) => `${Math.round(v * 100)}%`);
 

@@ -301,11 +301,22 @@ export class GPUEngine {
       return hsv2rgb(hsv);
     }
 
+    float safeSmoothstep(float edge0, float edge1, float x) {
+      float low = min(edge0, edge1);
+      float high = max(edge0, edge1);
+      if (high - low < 0.0001) {
+        return step(low, x);
+      }
+      float t = clamp((x - low) / (high - low), 0.0, 1.0);
+      float res = t * t * (3.0 - 2.0 * t);
+      return (edge0 > edge1) ? (1.0 - res) : res;
+    }
+
     vec3 applyTonalZones(vec3 color, vec3 shd, vec3 mid, vec3 hgt, vec3 shdColor, vec3 hgtColor) {
       float luma = getLuma(color);
-      float shadowWeight = smoothstep(0.5, 0.0, luma);
-      float highlightWeight = smoothstep(0.5, 1.0, luma);
-      float midtoneWeight = 1.0 - shadowWeight - highlightWeight;
+      float shadowWeight = safeSmoothstep(0.5, 0.0, luma);
+      float highlightWeight = safeSmoothstep(0.5, 1.0, luma);
+      float midtoneWeight = clamp(1.0 - shadowWeight - highlightWeight, 0.0, 1.0);
 
       vec3 adjustment = (shd * shdColor) * shadowWeight +
                         mid * midtoneWeight +
@@ -317,8 +328,7 @@ export class GPUEngine {
       float r = texture(curveTex, vec2(clamp(color.r, 0.0, 1.0), 0.125)).r;
       float g = texture(curveTex, vec2(clamp(color.g, 0.0, 1.0), 0.375)).g;
       float b = texture(curveTex, vec2(clamp(color.b, 0.0, 1.0), 0.625)).b;
-      float master = texture(curveTex, vec2(clamp(getLuma(color), 0.0, 1.0), 0.875)).a;
-      return vec3(r, g, b) * master;
+      return clamp(vec3(r, g, b), 0.0, 10.0);
     }
 
     // Optical Film Halation Simulation
@@ -362,22 +372,18 @@ export class GPUEngine {
       float hueHalfWidth = max(0.01, u_qualifierHue.y * 0.5);
       float hueSoft = max(u_qualifierHue.z, feather * 0.35);
       
-      // Smooth Hermite cubic interpolation for buttery seamless gradient transitions
-      float hueMatte = 1.0 - smoothstep(hueHalfWidth, hueHalfWidth + hueSoft, hueDist);
-      hueMatte = smoothstep(0.0, 1.0, hueMatte);
+      float hueMatte = 1.0 - safeSmoothstep(hueHalfWidth, hueHalfWidth + hueSoft, hueDist);
 
       float satMin = u_qualifierSat.x;
       float satMax = u_qualifierSat.y;
       float satSoft = max(u_qualifierSat.z, feather * 0.35);
-      float satMatte = smoothstep(satMin - satSoft, satMin, hsv.y) * (1.0 - smoothstep(satMax, satMax + satSoft, hsv.y));
-      satMatte = smoothstep(0.0, 1.0, satMatte);
+      float satMatte = safeSmoothstep(satMin - satSoft, satMin, hsv.y) * (1.0 - safeSmoothstep(satMax, satMax + satSoft, hsv.y));
 
       float lum = getLuma(color);
       float lumMin = u_qualifierLum.x;
       float lumMax = u_qualifierLum.y;
       float lumSoft = max(u_qualifierLum.z, feather * 0.35);
-      float lumMatte = smoothstep(lumMin - lumSoft, lumMin, lum) * (1.0 - smoothstep(lumMax, lumMax + lumSoft, lum));
-      lumMatte = smoothstep(0.0, 1.0, lumMatte);
+      float lumMatte = safeSmoothstep(lumMin - lumSoft, lumMin, lum) * (1.0 - safeSmoothstep(lumMax, lumMax + lumSoft, lum));
 
       float matte = hueMatte * satMatte * lumMatte;
       if (u_qualifierInvert) matte = 1.0 - matte;
@@ -399,14 +405,14 @@ export class GPUEngine {
         vec2 radii = max(u_maskSize, vec2(0.01));
         float dist = length(rotD / radii);
         float feather = max(u_maskFeather, 0.001);
-        mask = 1.0 - smoothstep(1.0 - feather, 1.0 + feather, dist);
+        mask = 1.0 - safeSmoothstep(1.0 - feather, 1.0 + feather, dist);
       } else if (u_maskType == 2) {
         // Rectangle
         vec2 halfSize = max(u_maskSize, vec2(0.01));
         vec2 dBox = abs(rotD) - halfSize;
         float feather = max(u_maskFeather * 0.5, 0.001);
-        float edgeX = 1.0 - smoothstep(0.0, feather, dBox.x);
-        float edgeY = 1.0 - smoothstep(0.0, feather, dBox.y);
+        float edgeX = 1.0 - safeSmoothstep(0.0, feather, dBox.x);
+        float edgeY = 1.0 - safeSmoothstep(0.0, feather, dBox.y);
         mask = edgeX * edgeY;
       }
 
@@ -547,7 +553,7 @@ export class GPUEngine {
       // 12. Vignette
       if (u_vignetteAmount > 0.0) {
         float dist = length((v_texCoord - vec2(0.5)) * vec2(u_resolution.x / u_resolution.y, 1.0));
-        float vig = smoothstep(u_vignetteFeather, u_vignetteFeather + 0.5, dist);
+        float vig = safeSmoothstep(u_vignetteFeather, u_vignetteFeather + 0.5, dist);
         c *= (1.0 - vig * u_vignetteAmount);
       }
 
@@ -565,10 +571,10 @@ export class GPUEngine {
         float hueDist = abs(hsv.x - 0.065);
         hueDist = min(hueDist, 1.0 - hueDist);
         
-        float isSkin = (1.0 - smoothstep(0.035, 0.065, hueDist))
-                     * smoothstep(0.08, 0.18, hsv.y)
-                     * smoothstep(0.12, 0.25, luma)
-                     * (1.0 - smoothstep(0.85, 0.95, luma));
+        float isSkin = (1.0 - safeSmoothstep(0.035, 0.065, hueDist))
+                     * safeSmoothstep(0.08, 0.18, hsv.y)
+                     * safeSmoothstep(0.12, 0.25, luma)
+                     * (1.0 - safeSmoothstep(0.85, 0.95, luma));
         
         // Skin in true color, background in clean monochrome
         vec3 bkg = vec3(luma * 0.35);
@@ -846,26 +852,6 @@ export class GPUEngine {
 
     return this.currentViewRect;
   }
-
-  render(params, targetFramebuffer = null) {
-    const gl = this.gl;
-    this.grainTime += 0.016;
-    const fit = this.computeFittedViewport();
-    const glBottomY = this.canvas.height - (fit.y + fit.height);
-
-    gl.useProgram(this.program);
-
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
-    gl.uniform1i(this.uniforms.sourceTexture, 0);
-
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.curveTexture);
-    gl.uniform1i(this.uniforms.curveTexture, 1);
-
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_3D, this.lutTexture);
-    gl.uniform1i(this.uniforms.lutTexture, 2);
 
   setUniformsForParams(params, isFirstPass = true) {
     const gl = this.gl;

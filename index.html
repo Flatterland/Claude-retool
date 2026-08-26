@@ -36,6 +36,12 @@
       </button>
       <input type="file" id="file-input-video" accept="video/*,image/*,.cube" style="display: none;">
 
+      <!-- Real-Time UVC Live Camera Button -->
+      <button class="btn" id="btn-live-camera" title="Connect Real-Time UVC Webcam or HDMI Capture Card (Cam Link, Sony, Elgato)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+        <span>UVC Live Cam</span>
+      </button>
+
       <!-- S-Log3 1-Click Conversion Action -->
       <button class="btn primary" id="btn-slog3-convert" title="1-Click Sony S-Log3 / S-Gamut3.Cine to Rec.709 Conversion">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"></path></svg>
@@ -115,7 +121,7 @@
           </label>
         </div>
         <div class="viewer-header-right">
-          <span style="font-size: 11px; color: var(--text-dim);">Sony S-Log3 10-Bit Hardware Acceleration Active</span>
+          <span style="font-size: 11px; color: var(--text-dim);" id="viewer-status-text">Sony S-Log3 10-Bit Hardware Acceleration Active</span>
         </div>
       </div>
 
@@ -344,6 +350,40 @@
   <!-- Modal Dialogs Container -->
   <div class="modal-overlay" id="modal-overlay">
 
+    <!-- UVC Camera Selection Modal -->
+    <div class="modal-dialog" id="modal-camera">
+      <div class="modal-header">
+        <span class="modal-title">Connect Real-Time UVC Live Camera / HDMI Capture Card</span>
+        <button class="btn modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          <div>
+            <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">Select Video Device</label>
+            <select id="camera-device-select" class="select-input" style="width: 100%;">
+              <option value="">Default UVC Camera / Capture Card</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">Target Resolution</label>
+            <select id="camera-resolution-select" class="select-input" style="width: 100%;">
+              <option value="4k" selected>4K UHD (3840x2160 @ 60FPS)</option>
+              <option value="1080p">Full HD (1920x1080 @ 60FPS)</option>
+              <option value="720p">HD (1280x720 @ 60FPS)</option>
+            </select>
+          </div>
+          <p style="font-size: 11px; color: var(--text-dim);">
+            Connect Sony FX3/A7S III USB Streaming, Elgato Cam Link 4K, Blackmagic Web Presenter, or any standard UVC webcam.
+          </p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn modal-close-btn">Cancel</button>
+        <button class="btn primary" id="btn-start-camera-stream">Start Live Stream</button>
+      </div>
+    </div>
+
+    <!-- Palette Scanner Modal -->
     <div class="modal-dialog" id="modal-palette">
       <div class="modal-header">
         <span class="modal-title">Reference Color Palette Scanner & 1-Click Look Match</span>
@@ -366,6 +406,7 @@
       </div>
     </div>
 
+    <!-- Export 3D LUT Dialog -->
     <div class="modal-dialog" id="modal-export-lut">
       <div class="modal-header">
         <span class="modal-title">Export 3D LUT (.CUBE)</span>

@@ -1,6 +1,7 @@
 /**
- * EasyColor - Video Decoder & Playback Manager
- * Supports 4K 60FPS H.265/HEVC, 10-bit hardware decode, frame stepping, drag-and-drop, and synthetic 4K test streams.
+ * EasyColor - Video Decoder, Playback & Real-time UVC Webcam / Capture Card Manager
+ * Supports 4K 60FPS H.265/HEVC, UVC live camera streaming, 10-bit hardware decode,
+ * frame stepping, drag-and-drop, and synthetic 4K test streams.
  */
 
 export class VideoManager {
@@ -8,25 +9,30 @@ export class VideoManager {
     this.onFrame = options.onFrame || (() => {});
     this.onLoaded = options.onLoaded || (() => {});
     this.onTimeUpdate = options.onTimeUpdate || (() => {});
+    this.onCameraList = options.onCameraList || (() => {});
 
     this.video = document.createElement('video');
     this.video.crossOrigin = 'anonymous';
     this.video.playsInline = true;
     this.video.muted = true;
+    this.video.autoplay = true;
     this.video.loop = true;
+
+    this.liveStream = null;
+    this.currentCameraId = null;
 
     this.isPlaying = false;
     this.fps = 60;
     this.duration = 0;
     this.currentTime = 0;
-    this.mediaType = 'synthetic';
+    this.mediaType = 'synthetic'; // 'video' | 'live-camera' | 'image' | 'synthetic'
     this.currentImage = null;
 
     this.syntheticCanvas = document.createElement('canvas');
     this.syntheticCanvas.width = 3840;
     this.syntheticCanvas.height = 2160;
     this.synCtx = this.syntheticCanvas.getContext('2d');
-    this.syntheticPreset = 'golden-hour';
+    this.syntheticPreset = 'sony-slog3-cine';
     this.syntheticTime = 0;
 
     this.setupEventListeners();
@@ -37,7 +43,7 @@ export class VideoManager {
       this.duration = this.video.duration;
       this.fps = 60;
       this.onLoaded({
-        type: 'video',
+        type: this.mediaType,
         width: this.video.videoWidth,
         height: this.video.videoHeight,
         duration: this.duration,
@@ -46,16 +52,107 @@ export class VideoManager {
     });
 
     this.video.addEventListener('timeupdate', () => {
-      this.currentTime = this.video.currentTime;
-      this.onTimeUpdate(this.currentTime, this.duration);
+      if (this.mediaType === 'video') {
+        this.currentTime = this.video.currentTime;
+        this.onTimeUpdate(this.currentTime, this.duration);
+      }
     });
 
     this.video.addEventListener('ended', () => {
       this.isPlaying = false;
     });
+
+    // Enumerate connected UVC cameras if mediaDevices is supported
+    if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+      navigator.mediaDevices.addEventListener('devicechange', () => {
+        this.enumerateCameras();
+      });
+      this.enumerateCameras();
+    }
+  }
+
+  // Enumerate all UVC Webcams and HDMI Capture Cards
+  async enumerateCameras() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoDevices = devices.filter(d => d.kind === 'videoinput');
+      this.onCameraList(videoDevices);
+      return videoDevices;
+    } catch (err) {
+      console.warn('Could not enumerate video devices:', err);
+      return [];
+    }
+  }
+
+  // Start Real-Time Live UVC Camera Stream
+  async startLiveCamera(deviceId = null, resolution = '4k') {
+    this.stopLiveCamera();
+
+    const resConstraints = {
+      '4k': { width: { ideal: 3840, min: 1920 }, height: { ideal: 2160, min: 1080 } },
+      '1080p': { width: { ideal: 1920 }, height: { ideal: 1080 } },
+      '720p': { width: { ideal: 1280 }, height: { ideal: 720 } }
+    };
+
+    const targetRes = resConstraints[resolution] || resConstraints['4k'];
+
+    const constraints = {
+      video: {
+        ...targetRes,
+        frameRate: { ideal: 60, min: 30 }
+      },
+      audio: false
+    };
+
+    if (deviceId) {
+      constraints.video.deviceId = { exact: deviceId };
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      this.liveStream = stream;
+      this.currentCameraId = deviceId;
+      this.video.srcObject = stream;
+      this.mediaType = 'live-camera';
+      this.isPlaying = true;
+
+      await this.video.play();
+      const track = stream.getVideoTracks()[0];
+      const settings = track ? track.getSettings() : {};
+
+      this.onLoaded({
+        type: 'live-camera',
+        deviceName: track ? track.label : 'UVC Camera',
+        width: settings.width || this.video.videoWidth || 3840,
+        height: settings.height || this.video.videoHeight || 2160,
+        fps: settings.frameRate || 60,
+        duration: Infinity
+      });
+
+      // Refresh camera labels if permissions just granted
+      this.enumerateCameras();
+      return true;
+    } catch (err) {
+      console.error('Failed to access UVC live camera:', err);
+      alert(`Could not access UVC camera: ${err.message || err.name}. Please ensure camera permissions are granted.`);
+      return false;
+    }
+  }
+
+  // Stop Live Camera
+  stopLiveCamera() {
+    if (this.liveStream) {
+      this.liveStream.getTracks().forEach(t => t.stop());
+      this.liveStream = null;
+    }
+    if (this.video.srcObject) {
+      this.video.srcObject = null;
+    }
   }
 
   loadVideoFile(file) {
+    this.stopLiveCamera();
     const url = URL.createObjectURL(file);
     this.video.src = url;
     this.mediaType = 'video';
@@ -68,6 +165,7 @@ export class VideoManager {
   }
 
   loadImageFile(file) {
+    this.stopLiveCamera();
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -88,7 +186,8 @@ export class VideoManager {
     img.src = url;
   }
 
-  loadSyntheticScene(sceneName = 'golden-hour') {
+  loadSyntheticScene(sceneName = 'sony-slog3-cine') {
+    this.stopLiveCamera();
     this.syntheticPreset = sceneName;
     this.mediaType = 'synthetic';
     this.isPlaying = true;
@@ -105,7 +204,7 @@ export class VideoManager {
   }
 
   play() {
-    if (this.mediaType === 'video') {
+    if (this.mediaType === 'video' || this.mediaType === 'live-camera') {
       this.video.play().then(() => {
         this.isPlaying = true;
       });
@@ -130,6 +229,7 @@ export class VideoManager {
   }
 
   seek(timeInSeconds) {
+    if (this.mediaType === 'live-camera') return;
     timeInSeconds = Math.max(0, Math.min(this.duration || 15, timeInSeconds));
     if (this.mediaType === 'video') {
       this.video.currentTime = timeInSeconds;
@@ -141,6 +241,7 @@ export class VideoManager {
   }
 
   stepFrames(frameCount) {
+    if (this.mediaType === 'live-camera') return;
     this.pause();
     const frameDuration = 1 / this.fps;
     this.seek(this.currentTime + frameCount * frameDuration);
@@ -163,7 +264,53 @@ export class VideoManager {
 
     ctx.clearRect(0, 0, w, h);
 
-    if (this.syntheticPreset === 'golden-hour') {
+    if (this.syntheticPreset === 'sony-slog3-cine') {
+      const slogBg = ctx.createLinearGradient(0, 0, w, h);
+      slogBg.addColorStop(0, '#5a626a');
+      slogBg.addColorStop(0.5, '#6b727a');
+      slogBg.addColorStop(1.0, '#4f555d');
+      ctx.fillStyle = slogBg;
+      ctx.fillRect(0, 0, w, h);
+
+      const headX = w * 0.45 + Math.sin(t * 0.3) * 10;
+      const headY = h * 0.45;
+
+      const slogSkin = ctx.createRadialGradient(headX - 80, headY - 60, 40, headX, headY, 450);
+      slogSkin.addColorStop(0, '#b8a39a');
+      slogSkin.addColorStop(0.5, '#99867e');
+      slogSkin.addColorStop(1.0, '#665954');
+      ctx.fillStyle = slogSkin;
+      ctx.beginPath();
+      ctx.ellipse(headX, headY, 260, 340, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const startX = w * 0.65;
+      const startY = h * 0.35;
+      const patchW = 85;
+      const patchH = 85;
+      const gap = 12;
+
+      const slogMacbeth = [
+        ['#7b6a62', '#a68c80', '#6e7a8a', '#68735f', '#817e99', '#749e95'],
+        ['#b3815c', '#60648c', '#a66a74', '#6b5867', '#8a995e', '#b59354'],
+        ['#4f5980', '#5e8c5c', '#995257', '#b5a152', '#9c647e', '#4c7c8c'],
+        ['#c4c4c4', '#a8a8a8', '#8c8c8c', '#707070', '#575757', '#3d3d3d']
+      ];
+
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 6; c++) {
+          ctx.fillStyle = slogMacbeth[r][c];
+          ctx.fillRect(startX + c * (patchW + gap), startY + r * (patchH + gap), patchW, patchH);
+        }
+      }
+
+      ctx.fillStyle = '#9aa1ab';
+      ctx.font = 'bold 36px monospace';
+      ctx.fillText('SONY FX3 / FX6 S-LOG3 S-GAMUT3.CINE // 4K 10-BIT 60FPS', w * 0.15, h * 0.15);
+      ctx.font = '24px monospace';
+      ctx.fillText('Click "S-Log3 to Rec709" or select a Free Sony Conversion LUT to transform', w * 0.15, h * 0.19);
+
+    } else if (this.syntheticPreset === 'golden-hour') {
       const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.7);
       skyGrad.addColorStop(0, '#101728');
       skyGrad.addColorStop(0.3, '#322d4f');
@@ -230,58 +377,6 @@ export class VideoManager {
         const py = h - 20;
         this.drawPineTree(ctx, px, py, pHeight, 90 + (i % 4) * 20);
       }
-
-    } else if (this.syntheticPreset === 'sony-slog3-cine') {
-      // 4K Sony FX3 / FX6 S-Log3 / S-Gamut3.Cine RAW Scene
-      // Flat, low-contrast, milky shadows (S-Log3 10-bit black point is at ~0.09 / 95 code value)
-      const slogBg = ctx.createLinearGradient(0, 0, w, h);
-      slogBg.addColorStop(0, '#5a626a');
-      slogBg.addColorStop(0.5, '#6b727a');
-      slogBg.addColorStop(1.0, '#4f555d');
-      ctx.fillStyle = slogBg;
-      ctx.fillRect(0, 0, w, h);
-
-      // S-Log3 Cine Subject Portrait
-      const headX = w * 0.45 + Math.sin(t * 0.3) * 10;
-      const headY = h * 0.45;
-
-      // Soft flat Log skin tones (lifted shadows at ~45% IRE)
-      const slogSkin = ctx.createRadialGradient(headX - 80, headY - 60, 40, headX, headY, 450);
-      slogSkin.addColorStop(0, '#b8a39a');
-      slogSkin.addColorStop(0.5, '#99867e');
-      slogSkin.addColorStop(1.0, '#665954');
-      ctx.fillStyle = slogSkin;
-      ctx.beginPath();
-      ctx.ellipse(headX, headY, 260, 340, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Flat Macbeth Color Checker Chart (S-Log3 Space)
-      const startX = w * 0.65;
-      const startY = h * 0.35;
-      const patchW = 85;
-      const patchH = 85;
-      const gap = 12;
-
-      // Desaturated S-Log3 colors
-      const slogMacbeth = [
-        ['#7b6a62', '#a68c80', '#6e7a8a', '#68735f', '#817e99', '#749e95'],
-        ['#b3815c', '#60648c', '#a66a74', '#6b5867', '#8a995e', '#b59354'],
-        ['#4f5980', '#5e8c5c', '#995257', '#b5a152', '#9c647e', '#4c7c8c'],
-        ['#c4c4c4', '#a8a8a8', '#8c8c8c', '#707070', '#575757', '#3d3d3d']
-      ];
-
-      for (let r = 0; r < 4; r++) {
-        for (let c = 0; c < 6; c++) {
-          ctx.fillStyle = slogMacbeth[r][c];
-          ctx.fillRect(startX + c * (patchW + gap), startY + r * (patchH + gap), patchW, patchH);
-        }
-      }
-
-      ctx.fillStyle = '#9aa1ab';
-      ctx.font = 'bold 36px monospace';
-      ctx.fillText('SONY FX3 / FX6 S-LOG3 S-GAMUT3.CINE // 4K 10-BIT 60FPS', w * 0.15, h * 0.15);
-      ctx.font = '24px monospace';
-      ctx.fillText('Click "S-Log3 to Rec709" or select a Free Sony Conversion LUT to transform', w * 0.15, h * 0.19);
 
     } else if (this.syntheticPreset === 'skin-portrait') {
       const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.4, 200, w * 0.5, h * 0.5, 1800);
@@ -419,7 +514,7 @@ export class VideoManager {
   }
 
   getActiveSource() {
-    if (this.mediaType === 'video') {
+    if (this.mediaType === 'video' || this.mediaType === 'live-camera') {
       return this.video;
     } else if (this.mediaType === 'image') {
       return this.currentImage;
@@ -429,6 +524,9 @@ export class VideoManager {
   }
 
   formatTimecode(seconds, fps = 60) {
+    if (this.mediaType === 'live-camera') {
+      return 'LIVE UVC CAM';
+    }
     const totalFrames = Math.floor(seconds * fps);
     const ff = totalFrames % fps;
     const totalSecs = Math.floor(seconds);

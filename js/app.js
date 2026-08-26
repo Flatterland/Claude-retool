@@ -1,6 +1,6 @@
 /**
  * EasyColor - Master Application Coordinator
- * Connects WebGL2 32-bit float GPU Engine, Video Manager, Resolve Node Graph,
+ * Connects WebGL2 32-bit float GPU Engine, Video Manager, UVC Live Camera, Resolve Node Graph,
  * CineDream Direct Grader, Scopes Engine, Palette Scanner, Curves, and LUT Exporter.
  */
 
@@ -37,10 +37,11 @@ class EasyColorApp {
     // 1. WebGL2 GPU Engine
     this.gpu = new GPUEngine(this.viewerCanvas);
 
-    // 2. Video & Playback Manager
+    // 2. Video & UVC Live Camera Manager
     this.videoManager = new VideoManager({
       onLoaded: (meta) => this.handleMediaLoaded(meta),
-      onTimeUpdate: (cur, dur) => this.handleTimeUpdate(cur, dur)
+      onTimeUpdate: (cur, dur) => this.handleTimeUpdate(cur, dur),
+      onCameraList: (cameras) => this.updateCameraDropdown(cameras)
     });
 
     // 3. Node Graph Engine
@@ -115,6 +116,24 @@ class EasyColorApp {
       }
     });
 
+    // Real-Time UVC Live Camera Modal & Connect
+    document.getElementById('btn-live-camera')?.addEventListener('click', () => {
+      this.modals.showModal('modal-camera');
+    });
+
+    document.getElementById('btn-start-camera-stream')?.addEventListener('click', async () => {
+      const deviceId = document.getElementById('camera-device-select')?.value || null;
+      const res = document.getElementById('camera-resolution-select')?.value || '4k';
+      const success = await this.videoManager.startLiveCamera(deviceId, res);
+      if (success) {
+        this.modals.hideModal();
+        const btn = document.getElementById('btn-live-camera');
+        if (btn) btn.classList.add('active');
+        const statusText = document.getElementById('viewer-status-text');
+        if (statusText) statusText.textContent = `LIVE UVC CAMERA STREAMING @ 60FPS`;
+      }
+    });
+
     // 1-Click S-Log3 to Rec.709 Native CST Action
     document.getElementById('btn-slog3-convert')?.addEventListener('click', () => {
       const activeNode = this.nodeGraph.getSelectedNode();
@@ -179,6 +198,9 @@ class EasyColorApp {
     document.getElementById('sample-select')?.addEventListener('change', (e) => {
       const scene = e.target.value;
       this.videoManager.loadSyntheticScene(scene);
+      const liveBtn = document.getElementById('btn-live-camera');
+      if (liveBtn) liveBtn.classList.remove('active');
+
       if (scene === 'sony-slog3-cine') {
         const cstSelect = document.getElementById('cst-select');
         if (cstSelect) cstSelect.value = "1";
@@ -301,6 +323,18 @@ class EasyColorApp {
       this.resizeCanvases();
     });
     this.resizeCanvases();
+  }
+
+  updateCameraDropdown(cameras) {
+    const select = document.getElementById('camera-device-select');
+    if (!select) return;
+    select.innerHTML = '<option value="">Default UVC Camera / HDMI Capture Card</option>';
+    cameras.forEach((cam, idx) => {
+      const opt = document.createElement('option');
+      opt.value = cam.deviceId;
+      opt.textContent = cam.label || `UVC Video Device ${idx + 1}`;
+      select.appendChild(opt);
+    });
   }
 
   resizeCanvases() {
@@ -496,7 +530,11 @@ class EasyColorApp {
   handleMediaLoaded(meta) {
     const badge = document.getElementById('media-info-badge');
     if (badge) {
-      badge.textContent = `${meta.width}x${meta.height} 4K 10-Bit @ ${meta.fps || 60}FPS`;
+      if (meta.type === 'live-camera') {
+        badge.textContent = `LIVE UVC CAM: ${meta.deviceName || 'Camera'} (${meta.width}x${meta.height} @ ${meta.fps}FPS)`;
+      } else {
+        badge.textContent = `${meta.width}x${meta.height} 4K 10-Bit @ ${meta.fps || 60}FPS`;
+      }
     }
   }
 

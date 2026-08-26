@@ -116,6 +116,12 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
         Bypass
       </button>
+      <button class="btn" id="btn-skin-overlay" title="Toggle Skin Tone Detector Diagnostic Overlay">
+        🌸 Skin Overlay
+      </button>
+      <button class="btn" id="btn-skin-helper" title="Skin Tone Calibration & Auto-Align Helper">
+        🌸 Skin Helper
+      </button>
       <button class="btn" id="btn-false-color" title="False Color Exposure Map">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
         False Color
@@ -600,6 +606,73 @@
       <div class="modal-footer">
         <button class="btn modal-close-btn">Cancel</button>
         <button class="btn primary" id="btn-do-export-lut">Download .CUBE File</button>
+      </div>
+    </div>
+
+    <!-- Skin Tone Helper & 1-Click Auto-Align Dialog -->
+    <div class="modal-dialog" id="modal-skin-helper" style="max-width: 520px;">
+      <div class="modal-header">
+        <span class="modal-title">🌸 Skin Tone Calibration & Auto-Align Helper</span>
+        <button class="btn modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          <div style="display: flex; gap: 14px; background: rgba(15, 23, 42, 0.6); padding: 12px; border-radius: 6px; border: 1px solid var(--border-color);">
+            <div style="flex: 1;">
+              <div style="font-size: 11px; color: var(--text-muted); margin-bottom: 2px;">Vectorscope Skin Tone Angle</div>
+              <div style="font-size: 14px; font-weight: 700; color: #f472b6;" id="skin-status-angle">123° (Target I-Line)</div>
+            </div>
+            <div style="flex: 1;">
+              <div style="font-size: 11px; color: var(--text-muted); margin-bottom: 2px;">Skin Tone Exposure Range</div>
+              <div style="font-size: 14px; font-weight: 700; color: #38bdf8;" id="skin-status-luma">55 - 65 IRE (Natural)</div>
+            </div>
+          </div>
+
+          <p style="font-size: 11px; color: var(--text-muted); line-height: 1.4;">
+            Human blood/melanin reflects light on the exact 123° I-Line axis across all skin tones. Click <strong>1-Click Auto-Align Skin</strong> to balance hues directly to the physiological standard.
+          </p>
+
+          <button class="btn primary" id="btn-auto-align-skin" style="width: 100%; justify-content: center; padding: 8px; font-weight: 700;">
+            🌸 1-Click Auto-Align Skin to 123° I-Line
+          </button>
+
+          <div class="sliders-grid">
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Skin Hue Shift (Magenta ↔ Yellow)</span>
+                <span class="slider-val" id="val-skin-hue">0°</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-skin-hue" min="-30" max="30" step="1" value="0">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Skin Warmth / Tint</span>
+                <span class="slider-val" id="val-skin-warmth">0.00</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-skin-warmth" min="-1" max="1" step="0.02" value="0">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Skin Saturation</span>
+                <span class="slider-val" id="val-skin-sat">100%</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-skin-sat" min="0" max="2" step="0.02" value="1.0">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Skin Exposure / Glow</span>
+                <span class="slider-val" id="val-skin-exp">+0.00 EV</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-skin-exp" min="-2" max="2" step="0.05" value="0">
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn modal-close-btn">Close</button>
       </div>
     </div>
 

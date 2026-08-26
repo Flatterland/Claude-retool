@@ -41,6 +41,7 @@ export class GPUEngine {
     this.currentViewRect = { x: 0, y: 0, width: canvas.width, height: canvas.height };
 
     this.falseColorEnabled = false;
+    this.skinToneOverlayEnabled = false;
     this.bypassAll = false;
     this.wipeActive = false;
     this.wipeSplit = 0.5;
@@ -164,6 +165,7 @@ export class GPUEngine {
     uniform float u_vignetteAmount;
     uniform float u_vignetteFeather;
     uniform bool u_falseColor;
+    uniform bool u_skinToneOverlay;
     uniform bool u_bypass;
     uniform bool u_wipeActive;
     uniform float u_wipeSplit;
@@ -503,7 +505,26 @@ export class GPUEngine {
         c = applyFalseColor(getLuma(c));
       }
 
-      // 14. A/B Wipe Split-Screen Compare (Left: Before / Right: After)
+      // 14. Skin Tone Detector Overlay Mode
+      if (u_skinToneOverlay) {
+        vec3 hsv = rgb2hsv(c);
+        float luma = getLuma(c);
+        
+        // Human Skin Tone physiological envelope (~0.03 - 0.11 Hue)
+        float hueDist = abs(hsv.x - 0.065);
+        hueDist = min(hueDist, 1.0 - hueDist);
+        
+        float isSkin = (1.0 - smoothstep(0.035, 0.065, hueDist))
+                     * smoothstep(0.08, 0.18, hsv.y)
+                     * smoothstep(0.12, 0.25, luma)
+                     * (1.0 - smoothstep(0.85, 0.95, luma));
+        
+        // Skin in true color, background in clean monochrome
+        vec3 bkg = vec3(luma * 0.35);
+        c = mix(bkg, c, isSkin);
+      }
+
+      // 15. A/B Wipe Split-Screen Compare (Left: Before / Right: After)
       if (u_wipeActive) {
         if (v_texCoord.x < u_wipeSplit) {
           c = baseColor.rgb;
@@ -589,6 +610,7 @@ export class GPUEngine {
       vignetteAmount: gl.getUniformLocation(p, 'u_vignetteAmount'),
       vignetteFeather: gl.getUniformLocation(p, 'u_vignetteFeather'),
       falseColor: gl.getUniformLocation(p, 'u_falseColor'),
+      skinToneOverlay: gl.getUniformLocation(p, 'u_skinToneOverlay'),
       bypass: gl.getUniformLocation(p, 'u_bypass'),
       wipeActive: gl.getUniformLocation(p, 'u_wipeActive'),
       wipeSplit: gl.getUniformLocation(p, 'u_wipeSplit')
@@ -876,7 +898,7 @@ export class GPUEngine {
     gl.uniform1f(this.uniforms.wipeSplit, this.wipeSplit ?? 0.5);
 
     // =========================================================================
-    // PASS 1: Clean Color Pass (Always renders genuine image without False Color)
+    // PASS 1: Clean Color Pass (Always renders genuine image without False Color / Skin Overlay)
     // =========================================================================
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.colorFBO);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -885,6 +907,7 @@ export class GPUEngine {
 
     gl.viewport(fit.x, glBottomY, fit.width, fit.height);
     gl.uniform1i(this.uniforms.falseColor, 0);
+    gl.uniform1i(this.uniforms.skinToneOverlay, 0);
 
     gl.bindVertexArray(this.quadVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -898,14 +921,9 @@ export class GPUEngine {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     gl.viewport(fit.x, glBottomY, fit.width, fit.height);
-
-    if (this.falseColorEnabled) {
-      gl.uniform1i(this.uniforms.falseColor, 1);
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
-    } else {
-      gl.uniform1i(this.uniforms.falseColor, 0);
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
-    }
+    gl.uniform1i(this.uniforms.falseColor, this.falseColorEnabled ? 1 : 0);
+    gl.uniform1i(this.uniforms.skinToneOverlay, this.skinToneOverlayEnabled ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
 
     gl.bindVertexArray(null);
   }

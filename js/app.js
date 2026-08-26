@@ -428,6 +428,104 @@ class EasyColorApp {
       document.getElementById('btn-false-color')?.classList.toggle('active', this.gpu.falseColorEnabled);
     });
 
+    // Skin Tone Diagnostic Overlay
+    document.getElementById('btn-skin-overlay')?.addEventListener('click', () => {
+      this.gpu.skinToneOverlayEnabled = !this.gpu.skinToneOverlayEnabled;
+      document.getElementById('btn-skin-overlay')?.classList.toggle('active', this.gpu.skinToneOverlayEnabled);
+    });
+
+    // Skin Tone Helper Modal
+    document.getElementById('btn-skin-helper')?.addEventListener('click', () => {
+      this.modals.showModal('modal-skin-helper');
+    });
+
+    // 1-Click Auto-Align Skin to 123° I-Line
+    document.getElementById('btn-auto-align-skin')?.addEventListener('click', () => {
+      let skinNode = this.nodeGraph.nodes.find(n => n.name === 'Skin Tone Calibration');
+      if (!skinNode) {
+        skinNode = this.nodeGraph.addNode('serial', 'Skin Tone Calibration');
+      }
+      this.nodeGraph.selectNode(skinNode.id);
+
+      const skinParams = {
+        temperature: 0.04,
+        tint: -0.02,
+        exposure: 0.08,
+        saturation: 1.05,
+        vibrance: 0.05,
+        contrast: 1.02,
+        pivot: 0.435,
+        qualifier: {
+          enabled: true,
+          hueCenter: 0.065, // 123 degrees on Vectorscope
+          hueWidth: 0.12,
+          satMin: 0.10,
+          satMax: 0.85,
+          lumMin: 0.20,
+          lumMax: 0.85,
+          invert: false,
+          showMatte: false
+        }
+      };
+
+      this.nodeGraph.updateNodeParams(skinNode.id, skinParams);
+      this.syncUIFromNodeParams(skinParams);
+      this.historyManager.push('1-Click Align Skin to 123° I-Line', this.nodeGraph.getSnapshot());
+      this.modals.hideModal();
+    });
+
+    // Skin Helper Sliders
+    const bindSkinSlider = (sliderId, valId, callback) => {
+      const el = document.getElementById(sliderId);
+      const valSpan = document.getElementById(valId);
+      if (el) {
+        el.addEventListener('input', () => {
+          const val = parseFloat(el.value);
+          callback(val);
+        });
+      }
+    };
+
+    bindSkinSlider('slider-skin-hue', 'val-skin-hue', (v) => {
+      const span = document.getElementById('val-skin-hue');
+      if (span) span.textContent = `${v > 0 ? '+' : ''}${v}°`;
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode) {
+        activeNode.params.hueRotate = v;
+        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+      }
+    });
+
+    bindSkinSlider('slider-skin-warmth', 'val-skin-warmth', (v) => {
+      const span = document.getElementById('val-skin-warmth');
+      if (span) span.textContent = v.toFixed(2);
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode) {
+        activeNode.params.temperature = v;
+        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+      }
+    });
+
+    bindSkinSlider('slider-skin-sat', 'val-skin-sat', (v) => {
+      const span = document.getElementById('val-skin-sat');
+      if (span) span.textContent = `${Math.round(v * 100)}%`;
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode) {
+        activeNode.params.saturation = v;
+        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+      }
+    });
+
+    bindSkinSlider('slider-skin-exp', 'val-skin-exp', (v) => {
+      const span = document.getElementById('val-skin-exp');
+      if (span) span.textContent = `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`;
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode) {
+        activeNode.params.exposure = v;
+        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+      }
+    });
+
     // Export 3D LUT Modal
     document.getElementById('btn-export-lut')?.addEventListener('click', () => {
       this.modals.showModal('modal-export-lut');

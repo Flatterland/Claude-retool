@@ -1169,7 +1169,8 @@ class EasyColorApp {
       this.powerWindow.setViewportRect(fitRect);
       this.abCompare.setViewportRect(fitRect);
 
-      this.gpu.renderPipeline(this.nodeGraph.nodes);
+      const compositeParams = this.nodeGraph.getCompositeParameters();
+      this.gpu.render(compositeParams);
 
       // 3. Render Power Window Interactive Gizmo on top
       const hudCtx = this.directGrader.hudCtx;

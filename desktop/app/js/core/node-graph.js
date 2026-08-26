@@ -333,17 +333,33 @@ export class NodeGraph {
     }
 
     const composite = this.getDefaultNodeParams();
+    composite.colorSlices = [];
 
     for (const node of activeNodes) {
       const p = node.params;
       composite.inputColorSpace = Math.max(composite.inputColorSpace, p.inputColorSpace || 0);
-      composite.temperature += p.temperature || 0;
-      composite.tint += p.tint || 0;
-      composite.exposure += p.exposure || 0;
-      composite.contrast *= (p.contrast || 1.0);
-      composite.saturation *= (p.saturation || 1.0);
-      composite.vibrance += p.vibrance || 0;
-      composite.hueRotate += p.hueRotate || 0;
+
+      // If this node is an isolated color qualifier, collect it into colorSlices
+      if (p.qualifier?.enabled && p.qualifier.hueCenter !== undefined) {
+        composite.colorSlices.push({
+          enabled: true,
+          hueCenter: p.qualifier.hueCenter,
+          hueWidth: p.qualifier.hueWidth || 0.16,
+          feather: p.qualifier.feather || 0.40,
+          hueRotate: p.hueRotate || 0,
+          saturation: p.saturation ?? 1.0,
+          exposure: p.exposure || 0
+        });
+      } else {
+        // Global Node Parameters
+        composite.temperature += p.temperature || 0;
+        composite.tint += p.tint || 0;
+        composite.exposure += p.exposure || 0;
+        composite.contrast *= (p.contrast || 1.0);
+        composite.saturation *= (p.saturation || 1.0);
+        composite.vibrance += p.vibrance || 0;
+        composite.hueRotate += p.hueRotate || 0;
+      }
 
       composite.lift.r += p.lift?.r || 0;
       composite.lift.g += p.lift?.g || 0;
@@ -380,9 +396,6 @@ export class NodeGraph {
       composite.halationAmount = Math.max(composite.halationAmount, p.halationAmount || 0);
       composite.vignetteAmount = Math.max(composite.vignetteAmount, p.vignetteAmount || 0);
 
-      if (p.qualifier?.enabled) {
-        composite.qualifier = { ...p.qualifier };
-      }
       if (p.mask?.enabled) {
         composite.mask = { ...p.mask };
       }

@@ -161,6 +161,10 @@ export class GPUEngine {
     uniform bool u_qualifierInvert;
     uniform bool u_showQualifierMatte;
 
+    // Multi-Color Continuous Slices (Simultaneous Independent Color Grades)
+    uniform vec4 u_colorSlicesHue[6];
+    uniform vec4 u_colorSlicesGrade[6];
+
     // Power Window / Mask
     uniform bool u_useMask;
     uniform int u_maskType;
@@ -477,7 +481,30 @@ export class GPUEngine {
       // 8. Hue Rotation
       c = applyHueRotate(c, u_hueRotate);
 
-      // 9. 3D LUT
+      // 9. Multi-Color Target Slices (Simultaneous Independent Color Grades with Smooth Hermite Feathering)
+      vec3 currentHSV = rgb2hsv(c);
+      for (int i = 0; i < 6; i++) {
+        if (u_colorSlicesHue[i].w > 0.5) {
+          float sliceCenter = u_colorSlicesHue[i].x;
+          float sliceWidth = max(0.01, u_colorSlicesHue[i].y * 0.5);
+          float sliceFeather = max(0.02, u_colorSlicesHue[i].z);
+          
+          float hDist = abs(currentHSV.x - sliceCenter);
+          hDist = min(hDist, 1.0 - hDist);
+          
+          float sliceMatte = 1.0 - smoothstep(sliceWidth, sliceWidth + sliceFeather, hDist);
+          sliceMatte = smoothstep(0.0, 1.0, sliceMatte);
+          
+          vec3 graded = c;
+          graded = applyHueRotate(graded, u_colorSlicesGrade[i].x);
+          graded = applySaturation(graded, max(0.0, 1.0 + u_colorSlicesGrade[i].y), 0.0);
+          graded = applyExposure(graded, u_colorSlicesGrade[i].z);
+          
+          c = mix(c, graded, sliceMatte);
+        }
+      }
+
+      // 10. 3D LUT
       if (u_useLUT) {
         vec3 lutSample = texture(u_lutTexture, clamp(c, 0.0, 1.0)).rgb;
         c = mix(c, lutSample, u_lutIntensity);
@@ -619,6 +646,8 @@ export class GPUEngine {
       qualifierFeather: gl.getUniformLocation(p, 'u_qualifierFeather'),
       qualifierInvert: gl.getUniformLocation(p, 'u_qualifierInvert'),
       showQualifierMatte: gl.getUniformLocation(p, 'u_showQualifierMatte'),
+      colorSlicesHue: gl.getUniformLocation(p, 'u_colorSlicesHue'),
+      colorSlicesGrade: gl.getUniformLocation(p, 'u_colorSlicesGrade'),
       useMask: gl.getUniformLocation(p, 'u_useMask'),
       maskType: gl.getUniformLocation(p, 'u_maskType'),
       maskCenter: gl.getUniformLocation(p, 'u_maskCenter'),
@@ -921,6 +950,35 @@ export class GPUEngine {
     gl.uniform1i(this.uniforms.useLUT, (params.useLUT && this.hasLUT) ? 1 : 0);
     gl.uniform1f(this.uniforms.lutIntensity, params.lutIntensity ?? 1.0);
     gl.uniform1i(this.uniforms.bypass, (this.bypassAll || params.bypass) ? 1 : 0);
+
+    // Multi-color slices (Up to 6 simultaneous independent color targets)
+    const slices = params.colorSlices || [];
+    const hueSliceData = new Float32Array(24);
+    const gradeSliceData = new Float32Array(24);
+
+    for (let i = 0; i < 6; i++) {
+      const sl = slices[i];
+      if (sl && sl.enabled) {
+        hueSliceData[i * 4 + 0] = sl.hueCenter ?? 0.0;
+        hueSliceData[i * 4 + 1] = sl.hueWidth ?? 0.14;
+        hueSliceData[i * 4 + 2] = sl.feather ?? 0.35;
+        hueSliceData[i * 4 + 3] = 1.0;
+
+        gradeSliceData[i * 4 + 0] = (sl.hueRotate || 0) * (Math.PI / 180);
+        gradeSliceData[i * 4 + 1] = (sl.saturation !== undefined ? (sl.saturation - 1.0) : 0.0);
+        gradeSliceData[i * 4 + 2] = sl.exposure || 0.0;
+        gradeSliceData[i * 4 + 3] = 0.0;
+      } else {
+        hueSliceData[i * 4 + 3] = 0.0;
+      }
+    }
+
+    if (this.uniforms.colorSlicesHue) {
+      gl.uniform4fv(this.uniforms.colorSlicesHue, hueSliceData);
+    }
+    if (this.uniforms.colorSlicesGrade) {
+      gl.uniform4fv(this.uniforms.colorSlicesGrade, gradeSliceData);
+    }
   }
 
   renderPipeline(nodes, targetFramebuffer = null) {

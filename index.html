@@ -362,24 +362,60 @@
           </div>
         </div>
 
-        <!-- Tab 3: HSL Qualifier -->
+        <!-- Tab 3: HSL Qualifier & Edge Feathering -->
         <div class="workspace-tab-content" id="tab-qualifier">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border-color);">
+            <label style="display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 11px; cursor: pointer;">
+              <input type="checkbox" id="qualifier-enable-toggle" style="accent-color: var(--accent-primary);">
+              <span>Enable HSL Qualifier</span>
+            </label>
+            <div style="display: flex; gap: 8px;">
+              <label style="display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-muted); cursor: pointer;">
+                <input type="checkbox" id="qualifier-invert-toggle" style="accent-color: var(--accent-primary);">
+                <span>Invert</span>
+              </label>
+              <label style="display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-muted); cursor: pointer;">
+                <input type="checkbox" id="qualifier-matte-toggle" style="accent-color: var(--accent-primary);">
+                <span>Show B/W Matte</span>
+              </label>
+            </div>
+          </div>
+
           <div class="sliders-grid">
             <div class="slider-row">
-              <div class="slider-label-row"><span>Hue Center</span></div>
-              <input type="range" class="custom-range" min="0" max="1" step="0.01" value="0.08">
+              <div class="slider-label-row">
+                <span>Hue Center</span>
+                <span class="slider-val" id="val-qual-hue-center">0.08</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-qual-hue-center" min="0" max="1" step="0.01" value="0.08">
             </div>
             <div class="slider-row">
-              <div class="slider-label-row"><span>Hue Width</span></div>
-              <input type="range" class="custom-range" min="0.01" max="0.5" step="0.01" value="0.12">
+              <div class="slider-label-row">
+                <span>Hue Width</span>
+                <span class="slider-val" id="val-qual-hue-width">0.12</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-qual-hue-width" min="0.01" max="0.5" step="0.01" value="0.12">
             </div>
             <div class="slider-row">
-              <div class="slider-label-row"><span>Sat Range</span></div>
-              <input type="range" class="custom-range" min="0" max="1" step="0.01" value="0.5">
+              <div class="slider-label-row">
+                <span>Matte Boundary Feather / Softness</span>
+                <span class="slider-val" id="val-qual-feather">40%</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-qual-feather" min="0.01" max="1.0" step="0.01" value="0.40">
             </div>
             <div class="slider-row">
-              <div class="slider-label-row"><span>Luma Range</span></div>
-              <input type="range" class="custom-range" min="0" max="1" step="0.01" value="0.5">
+              <div class="slider-label-row">
+                <span>Saturation Range</span>
+                <span class="slider-val" id="val-qual-sat">0.10 - 0.95</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-qual-sat" min="0.01" max="1" step="0.01" value="0.85">
+            </div>
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Luma Range</span>
+                <span class="slider-val" id="val-qual-lum">0.10 - 0.95</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-qual-lum" min="0.01" max="1" step="0.01" value="0.85">
             </div>
           </div>
         </div>

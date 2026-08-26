@@ -289,6 +289,24 @@ export class DirectGrader {
       hex: det.hex
     };
 
+    // Multi-Color Node Management: If currently on an already graded color, auto-create a new node
+    if (this.activeTool === 'hsl') {
+      const activeNode = this.onGradeChange({ type: 'get_active_node' });
+      if (activeNode) {
+        const hasExistingGrade = (activeNode.params.hueRotate !== 0 || activeNode.params.saturation !== 1.0 || activeNode.params.exposure !== 0 || activeNode.params.qualifier?.enabled);
+        const existingHue = activeNode.params.qualifier?.hueCenter;
+        const isDifferentColor = existingHue !== undefined && (Math.min(Math.abs(existingHue - det.targetHue), 1.0 - Math.abs(existingHue - det.targetHue)) > 0.05);
+
+        if (hasExistingGrade && isDifferentColor) {
+          this.onGradeChange({
+            type: 'add_node',
+            nodeType: 'qualifier_keyer',
+            name: `HSL: ${det.name}`
+          });
+        }
+      }
+    }
+
     this.initialParamState = this.onGradeChange({ type: 'get_state' });
     this.drawDragHUD(0, 0);
   }
@@ -328,16 +346,18 @@ export class DirectGrader {
         newParams.gamma.master = (this.initialParamState.gamma?.master || 0) + delta * 0.4;
       }
 
-    // 2. HSL Vector Tool (H): Exact Continuous Color Grading (Simultaneous 2D Hue + Sat)
+    // 2. HSL Vector Tool (H): Exact Continuous Color Grading (Simultaneous 2D Hue + Sat with Feathering)
     } else if (this.activeTool === 'hsl') {
       newParams.qualifier = newParams.qualifier || {};
       newParams.qualifier.enabled = true;
       newParams.qualifier.hueCenter = this.targetHSL.h;
-      newParams.qualifier.hueWidth = 0.12;
-      newParams.qualifier.satMin = Math.max(0, this.targetHSL.s - 0.35);
-      newParams.qualifier.satMax = Math.min(1, this.targetHSL.s + 0.35);
-      newParams.qualifier.lumMin = Math.max(0, this.targetHSL.l - 0.35);
-      newParams.qualifier.lumMax = Math.min(1, this.targetHSL.l + 0.35);
+      newParams.qualifier.hueWidth = 0.16;
+      newParams.qualifier.hueSoftness = 0.12;
+      newParams.qualifier.satMin = Math.max(0, this.targetHSL.s - 0.40);
+      newParams.qualifier.satMax = Math.min(1, this.targetHSL.s + 0.40);
+      newParams.qualifier.lumMin = Math.max(0, this.targetHSL.l - 0.40);
+      newParams.qualifier.lumMax = Math.min(1, this.targetHSL.l + 0.40);
+      newParams.qualifier.feather = 0.40; // Silky smooth gradient boundary feathering
 
       const isShift = this.modifiers.shift;
       const isCtrl = this.modifiers.ctrl || this.modifiers.meta || this.modifiers.alt;

@@ -69,6 +69,12 @@ class EasyColorApp {
       if (event.type === 'get_state') {
         const activeNode = this.nodeGraph.getSelectedNode();
         return activeNode ? activeNode.params : this.nodeGraph.getDefaultNodeParams();
+      } else if (event.type === 'get_active_node') {
+        return this.nodeGraph.getSelectedNode();
+      } else if (event.type === 'add_node') {
+        const newNode = this.nodeGraph.addNode(event.nodeType || 'serial', event.name);
+        this.historyManager?.push(`Add ${event.name}`, this.nodeGraph.getSnapshot());
+        return newNode;
       } else if (event.type === 'update_params') {
         const activeNode = this.nodeGraph.getSelectedNode();
         if (activeNode) {
@@ -573,6 +579,9 @@ class EasyColorApp {
     // Power Window Controls Binding
     this.bindPowerWindowControls();
 
+    // HSL Qualifier Controls & Feathering Binding
+    this.bindQualifierControls();
+
     // Drag and Drop files onto Viewer & Window
     this.setupDragAndDrop();
 
@@ -943,6 +952,74 @@ class EasyColorApp {
     this.powerWindow.setMaskState(mask);
   }
 
+  bindQualifierControls() {
+    const toggle = document.getElementById('qualifier-enable-toggle');
+    const invertToggle = document.getElementById('qualifier-invert-toggle');
+    const matteToggle = document.getElementById('qualifier-matte-toggle');
+
+    const updateActiveQualifier = (mutator, label = 'Modify Qualifier') => {
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode) {
+        activeNode.params.qualifier = activeNode.params.qualifier || {};
+        mutator(activeNode.params.qualifier);
+        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+        this.historyManager.push(`${label} (${activeNode.name})`, this.nodeGraph.getSnapshot(), true);
+      }
+    };
+
+    toggle?.addEventListener('change', (e) => {
+      updateActiveQualifier(q => q.enabled = e.target.checked, 'Toggle Qualifier');
+    });
+
+    invertToggle?.addEventListener('change', (e) => {
+      updateActiveQualifier(q => q.invert = e.target.checked, 'Invert Qualifier');
+    });
+
+    matteToggle?.addEventListener('change', (e) => {
+      updateActiveQualifier(q => q.showMatte = e.target.checked, 'Show Qualifier Matte');
+    });
+
+    const qualSliders = [
+      { id: 'slider-qual-hue-center', key: 'hueCenter', valEl: 'val-qual-hue-center', fmt: v => v.toFixed(2) },
+      { id: 'slider-qual-hue-width', key: 'hueWidth', valEl: 'val-qual-hue-width', fmt: v => v.toFixed(2) },
+      { id: 'slider-qual-feather', key: 'feather', valEl: 'val-qual-feather', fmt: v => `${Math.round(v * 100)}%` },
+    ];
+
+    for (const def of qualSliders) {
+      const el = document.getElementById(def.id);
+      const valSpan = document.getElementById(def.valEl);
+      if (el) {
+        el.addEventListener('input', () => {
+          const val = parseFloat(el.value);
+          if (valSpan) valSpan.textContent = def.fmt(val);
+          updateActiveQualifier(q => q[def.key] = val, `Qualifier ${def.key}`);
+        });
+      }
+    }
+  }
+
+  syncQualifierUI(qual) {
+    if (!qual) return;
+    const toggle = document.getElementById('qualifier-enable-toggle');
+    const invertToggle = document.getElementById('qualifier-invert-toggle');
+    const matteToggle = document.getElementById('qualifier-matte-toggle');
+
+    if (toggle) toggle.checked = !!qual.enabled;
+    if (invertToggle) invertToggle.checked = !!qual.invert;
+    if (matteToggle) matteToggle.checked = !!qual.showMatte;
+
+    const setSlider = (id, val, valEl, fmt) => {
+      const el = document.getElementById(id);
+      const span = document.getElementById(valEl);
+      if (el && val !== undefined) el.value = val;
+      if (span && val !== undefined && fmt) span.textContent = fmt(val);
+    };
+
+    setSlider('slider-qual-hue-center', qual.hueCenter ?? 0.08, 'val-qual-hue-center', v => v.toFixed(2));
+    setSlider('slider-qual-hue-width', qual.hueWidth ?? 0.12, 'val-qual-hue-width', v => v.toFixed(2));
+    setSlider('slider-qual-feather', qual.feather ?? 0.40, 'val-qual-feather', v => `${Math.round(v * 100)}%`);
+  }
+
   setupDragAndDrop() {
     const dropzone = this.viewerContainer;
     dropzone.addEventListener('dragover', (e) => {
@@ -1036,6 +1113,11 @@ class EasyColorApp {
     if (params.mask) {
       this.syncMaskUI(params.mask);
     }
+
+    // 5. HSL Qualifier & Feathering
+    if (params.qualifier) {
+      this.syncQualifierUI(params.qualifier);
+    }
   }
 
   handleGraphChange(state) {
@@ -1087,12 +1169,12 @@ class EasyColorApp {
       this.powerWindow.setViewportRect(fitRect);
       this.abCompare.setViewportRect(fitRect);
 
-      const compositeParams = this.nodeGraph.getCompositeParameters();
-      this.gpu.render(compositeParams);
+      this.gpu.renderPipeline(this.nodeGraph.nodes);
 
       // 3. Render Power Window Interactive Gizmo on top
       const hudCtx = this.directGrader.hudCtx;
-      if (compositeParams.mask && compositeParams.mask.enabled) {
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode && activeNode.params.mask && activeNode.params.mask.enabled) {
         this.powerWindow.renderGizmo(hudCtx);
       }
 

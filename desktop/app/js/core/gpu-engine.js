@@ -79,17 +79,33 @@ export class GPUEngine {
     const w = Math.max(1, this.canvas.width || 1920);
     const h = Math.max(1, this.canvas.height || 1080);
 
-    this.colorTexture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.colorTexture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const createFBO = () => {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 
-    this.colorFBO = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.colorFBO);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.colorTexture, 0);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      return { fbo, tex };
+    };
+
+    if (this.colorTexture) gl.deleteTexture(this.colorTexture);
+    if (this.colorFBO) gl.deleteFramebuffer(this.colorFBO);
+    if (this.fboA) { gl.deleteFramebuffer(this.fboA.fbo); gl.deleteTexture(this.fboA.tex); }
+    if (this.fboB) { gl.deleteFramebuffer(this.fboB.fbo); gl.deleteTexture(this.fboB.tex); }
+
+    const mainFBO = createFBO();
+    this.colorTexture = mainFBO.tex;
+    this.colorFBO = mainFBO.fbo;
+
+    this.fboA = createFBO();
+    this.fboB = createFBO();
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -141,6 +157,7 @@ export class GPUEngine {
     uniform vec3 u_qualifierHue;
     uniform vec3 u_qualifierSat;
     uniform vec3 u_qualifierLum;
+    uniform float u_qualifierFeather;
     uniform bool u_qualifierInvert;
     uniform bool u_showQualifierMatte;
 
@@ -336,20 +353,27 @@ export class GPUEngine {
       
       float hueDist = abs(hsv.x - u_qualifierHue.x);
       hueDist = min(hueDist, 1.0 - hueDist);
-      float hueHalfWidth = u_qualifierHue.y * 0.5;
-      float hueSoft = max(u_qualifierHue.z, 0.001);
+      
+      float feather = max(0.02, u_qualifierFeather);
+      float hueHalfWidth = max(0.01, u_qualifierHue.y * 0.5);
+      float hueSoft = max(u_qualifierHue.z, feather * 0.35);
+      
+      // Smooth Hermite cubic interpolation for buttery seamless gradient transitions
       float hueMatte = 1.0 - smoothstep(hueHalfWidth, hueHalfWidth + hueSoft, hueDist);
+      hueMatte = smoothstep(0.0, 1.0, hueMatte);
 
       float satMin = u_qualifierSat.x;
       float satMax = u_qualifierSat.y;
-      float satSoft = max(u_qualifierSat.z, 0.001);
+      float satSoft = max(u_qualifierSat.z, feather * 0.35);
       float satMatte = smoothstep(satMin - satSoft, satMin, hsv.y) * (1.0 - smoothstep(satMax, satMax + satSoft, hsv.y));
+      satMatte = smoothstep(0.0, 1.0, satMatte);
 
       float lum = getLuma(color);
       float lumMin = u_qualifierLum.x;
       float lumMax = u_qualifierLum.y;
-      float lumSoft = max(u_qualifierLum.z, 0.001);
+      float lumSoft = max(u_qualifierLum.z, feather * 0.35);
       float lumMatte = smoothstep(lumMin - lumSoft, lumMin, lum) * (1.0 - smoothstep(lumMax, lumMax + lumSoft, lum));
+      lumMatte = smoothstep(0.0, 1.0, lumMatte);
 
       float matte = hueMatte * satMatte * lumMatte;
       if (u_qualifierInvert) matte = 1.0 - matte;
@@ -592,6 +616,7 @@ export class GPUEngine {
       qualifierHue: gl.getUniformLocation(p, 'u_qualifierHue'),
       qualifierSat: gl.getUniformLocation(p, 'u_qualifierSat'),
       qualifierLum: gl.getUniformLocation(p, 'u_qualifierLum'),
+      qualifierFeather: gl.getUniformLocation(p, 'u_qualifierFeather'),
       qualifierInvert: gl.getUniformLocation(p, 'u_qualifierInvert'),
       showQualifierMatte: gl.getUniformLocation(p, 'u_showQualifierMatte'),
       useMask: gl.getUniformLocation(p, 'u_useMask'),
@@ -813,9 +838,12 @@ export class GPUEngine {
     gl.bindTexture(gl.TEXTURE_3D, this.lutTexture);
     gl.uniform1i(this.uniforms.lutTexture, 2);
 
-    gl.uniform1i(this.uniforms.useLUT, (this.hasLUT && (params.useLUT !== false)) ? 1 : 0);
-    gl.uniform1f(this.uniforms.lutIntensity, params.lutIntensity ?? 1.0);
-    gl.uniform1i(this.uniforms.inputColorSpace, params.inputColorSpace ?? 0);
+  setUniformsForParams(params, isFirstPass = true) {
+    const gl = this.gl;
+    const fit = this.currentViewRect;
+
+    const cst = isFirstPass ? (params.inputColorSpace || 0) : 0;
+    gl.uniform1i(this.uniforms.inputColorSpace, cst);
     gl.uniform2f(this.uniforms.resolution, fit.width, fit.height);
 
     const temp = params.temperature ?? 0.0;
@@ -857,9 +885,10 @@ export class GPUEngine {
     const qual = params.qualifier;
     if (qual && qual.enabled) {
       gl.uniform1i(this.uniforms.useQualifier, 1);
-      gl.uniform3f(this.uniforms.qualifierHue, qual.hueCenter ?? 0.08, qual.hueWidth ?? 0.1, qual.hueSoftness ?? 0.05);
-      gl.uniform3f(this.uniforms.qualifierSat, qual.satMin ?? 0.1, qual.satMax ?? 0.9, qual.satSoftness ?? 0.05);
-      gl.uniform3f(this.uniforms.qualifierLum, qual.lumMin ?? 0.1, qual.lumMax ?? 0.9, qual.lumSoftness ?? 0.05);
+      gl.uniform3f(this.uniforms.qualifierHue, qual.hueCenter ?? 0.08, qual.hueWidth ?? 0.12, qual.hueSoftness ?? 0.08);
+      gl.uniform3f(this.uniforms.qualifierSat, qual.satMin ?? 0.05, qual.satMax ?? 0.95, qual.satSoftness ?? 0.08);
+      gl.uniform3f(this.uniforms.qualifierLum, qual.lumMin ?? 0.05, qual.lumMax ?? 0.95, qual.lumSoftness ?? 0.08);
+      gl.uniform1f(this.uniforms.qualifierFeather, qual.feather ?? 0.35);
       gl.uniform1i(this.uniforms.qualifierInvert, qual.invert ? 1 : 0);
       gl.uniform1i(this.uniforms.showQualifierMatte, qual.showMatte ? 1 : 0);
     } else {
@@ -880,26 +909,143 @@ export class GPUEngine {
       gl.uniform1i(this.uniforms.useMask, 0);
     }
 
-    // Halation Uniforms
     gl.uniform1f(this.uniforms.halationAmount, params.halationAmount ?? 0.0);
     gl.uniform1f(this.uniforms.halationThreshold, params.halationThreshold ?? 0.65);
     gl.uniform1f(this.uniforms.halationRadius, params.halationRadius ?? 1.0);
 
-    // Film Density, Grain & Vignette
     gl.uniform1f(this.uniforms.filmDensity, params.filmDensity ?? 0.0);
     gl.uniform1f(this.uniforms.filmGrain, params.filmGrain ?? 0.0);
     gl.uniform1f(this.uniforms.grainTime, this.grainTime);
     gl.uniform1f(this.uniforms.vignetteAmount, params.vignetteAmount ?? 0.0);
     gl.uniform1f(this.uniforms.vignetteFeather, params.vignetteFeather ?? 0.4);
-    gl.uniform1i(this.uniforms.bypass, this.bypassAll ? 1 : 0);
+    gl.uniform1i(this.uniforms.useLUT, (params.useLUT && this.hasLUT) ? 1 : 0);
+    gl.uniform1f(this.uniforms.lutIntensity, params.lutIntensity ?? 1.0);
+    gl.uniform1i(this.uniforms.bypass, (this.bypassAll || params.bypass) ? 1 : 0);
+  }
+
+  renderPipeline(nodes, targetFramebuffer = null) {
+    const gl = this.gl;
+    if (!this.fboA || !this.fboB) {
+      this.initColorBuffer();
+    }
+
+    const activeNodes = (nodes && nodes.length > 0) ? nodes.filter(n => n.enabled) : [];
+    if (activeNodes.length === 0) {
+      this.render({}, targetFramebuffer);
+      return;
+    }
+
+    this.grainTime += 0.016;
+    const fit = this.currentViewRect;
+    const glBottomY = this.canvas.height - (fit.y + fit.height);
+
+    gl.useProgram(this.program);
+    gl.uniform2f(this.uniforms.resolution, this.sourceWidth, this.sourceHeight);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.curveTexture);
+    gl.uniform1i(this.uniforms.curveTexture, 1);
+
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_3D, this.lutTexture);
+    gl.uniform1i(this.uniforms.lutTexture, 2);
+
+    let currentInputTex = this.sourceTexture;
+    let pingPong = false;
+
+    // Render Each Node Sequentially (Preserves multiple colored objects independently!)
+    for (let i = 0; i < activeNodes.length; i++) {
+      const node = activeNodes[i];
+      const target = pingPong ? this.fboB : this.fboA;
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.clearColor(0.027, 0.035, 0.055, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.viewport(fit.x, glBottomY, fit.width, fit.height);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, currentInputTex);
+      gl.uniform1i(this.uniforms.sourceTexture, 0);
+
+      gl.uniform1i(this.uniforms.falseColor, 0);
+      gl.uniform1i(this.uniforms.skinToneOverlay, 0);
+      gl.uniform1i(this.uniforms.wipeActive, 0);
+
+      this.setUniformsForParams(node.params, i === 0);
+
+      gl.bindVertexArray(this.quadVAO);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+      currentInputTex = target.tex;
+      pingPong = !pingPong;
+    }
+
+    // Save final graded image into colorFBO for accurate pixel sampling
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.colorFBO);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(0.027, 0.035, 0.055, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.viewport(fit.x, glBottomY, fit.width, fit.height);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, currentInputTex);
+    gl.uniform1i(this.uniforms.sourceTexture, 0);
+    this.setUniformsForParams({});
+    gl.uniform1i(this.uniforms.falseColor, 0);
+    gl.uniform1i(this.uniforms.skinToneOverlay, 0);
+    gl.uniform1i(this.uniforms.wipeActive, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    // Final Screen Presentation Pass (Screen Canvas)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, targetFramebuffer);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(0.027, 0.035, 0.055, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.viewport(fit.x, glBottomY, fit.width, fit.height);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, currentInputTex);
+    gl.uniform1i(this.uniforms.sourceTexture, 0);
+    this.setUniformsForParams({});
+
+    gl.uniform1i(this.uniforms.falseColor, this.falseColorEnabled ? 1 : 0);
+    gl.uniform1i(this.uniforms.skinToneOverlay, this.skinToneOverlayEnabled ? 1 : 0);
+    gl.uniform1i(this.uniforms.wipeActive, this.wipeActive ? 1 : 0);
+    gl.uniform1f(this.uniforms.wipeSplit, this.wipeSplit ?? 0.5);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    gl.bindVertexArray(null);
+  }
+
+  render(params = {}, targetFramebuffer = null) {
+    const gl = this.gl;
+    this.grainTime += 0.016;
+
+    const fit = this.currentViewRect;
+    const glBottomY = this.canvas.height - (fit.y + fit.height);
+
+    gl.useProgram(this.program);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
+    gl.uniform1i(this.uniforms.sourceTexture, 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.curveTexture);
+    gl.uniform1i(this.uniforms.curveTexture, 1);
+
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_3D, this.lutTexture);
+    gl.uniform1i(this.uniforms.lutTexture, 2);
+
+    this.setUniformsForParams(params, true);
 
     // A/B Wipe Split Uniforms
     gl.uniform1i(this.uniforms.wipeActive, this.wipeActive ? 1 : 0);
     gl.uniform1f(this.uniforms.wipeSplit, this.wipeSplit ?? 0.5);
 
-    // =========================================================================
-    // PASS 1: Clean Color Pass (Always renders genuine image without False Color / Skin Overlay)
-    // =========================================================================
+    // PASS 1: Clean Color Pass
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.colorFBO);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(0.027, 0.035, 0.055, 1.0);
@@ -912,9 +1058,7 @@ export class GPUEngine {
     gl.bindVertexArray(this.quadVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    // =========================================================================
-    // PASS 2: Output Presentation Pass (Screen Canvas)
-    // =========================================================================
+    // PASS 2: Output Presentation Pass
     gl.bindFramebuffer(gl.FRAMEBUFFER, targetFramebuffer);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(0.027, 0.035, 0.055, 1.0);

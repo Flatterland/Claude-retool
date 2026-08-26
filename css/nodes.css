@@ -13,7 +13,7 @@
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
   display: flex;
   flex-direction: column;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.2s ease;
   z-index: 5;
 }
 
@@ -29,10 +29,12 @@
 .resolve-node.bypassed {
   opacity: 0.45;
   border-style: dashed;
+  border-color: #64748b;
+  filter: grayscale(0.5);
 }
 
 .node-header {
-  height: 24px;
+  height: 26px;
   background-color: #1f2738;
   border-top-left-radius: 6px;
   border-top-right-radius: 6px;
@@ -40,7 +42,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px;
+  padding: 0 6px;
   font-size: 10px;
   font-weight: 600;
 }
@@ -49,8 +51,8 @@
   background-color: #38bdf8;
   color: #040914;
   font-weight: 700;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -64,20 +66,31 @@
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 80px;
+  margin: 0 4px;
 }
 
 .node-power-btn {
-  background: transparent;
-  border: none;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
   color: #22c55e;
   cursor: pointer;
   display: flex;
   align-items: center;
-  padding: 2px;
+  justify-content: center;
+  padding: 2px 4px;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
-.resolve-node.bypassed .node-power-btn {
+.node-power-btn:hover {
+  transform: scale(1.15);
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.node-power-btn.power-off {
   color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.15);
 }
 
 .node-body {
@@ -95,6 +108,10 @@
   font-weight: 700;
   color: #94a3b8;
   letter-spacing: 0.5px;
+}
+
+.resolve-node.bypassed .node-type-tag {
+  color: #ef4444;
 }
 
 /* Node Connector Pins */

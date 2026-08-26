@@ -1,7 +1,8 @@
 /**
  * EasyColor - Master Application Coordinator
  * Connects WebGL2 32-bit float GPU Engine, Video Manager, UVC Live Camera, Resolve Node Graph,
- * CineDream Direct Grader, Power Window Gizmo, Scopes Engine, Palette Scanner, Curves, and LUT Exporter.
+ * CineDream Direct Grader, Power Window Gizmo, Scopes Engine, Palette Scanner, Curves, LUT Exporter,
+ * and HistoryManager (Undo/Redo & Action Stack).
  */
 
 import { GPUEngine } from './core/gpu-engine.js';
@@ -10,6 +11,7 @@ import { NodeGraph } from './core/node-graph.js';
 import { DirectGrader } from './core/direct-grader.js';
 import { PowerWindowGizmo } from './core/power-window.js';
 import { LUTGenerator } from './core/lut-generator.js';
+import { HistoryManager } from './core/history-manager.js';
 import { ScopesEngine } from './tools/scopes-engine.js';
 import { PaletteScanner } from './tools/palette-scanner.js';
 import { CurvesEditor } from './tools/curves-editor.js';
@@ -21,6 +23,7 @@ class EasyColorApp {
   constructor() {
     this.initElements();
     this.initCoreEngines();
+    this.initHistory();
     this.initUI();
     this.initEventListeners();
     this.startRenderLoop();
@@ -35,7 +38,7 @@ class EasyColorApp {
   }
 
   initCoreEngines() {
-    // 1. WebGL2 GPU Engine with Aspect Ratio preservation
+    // 1. WebGL2 GPU Engine with Aspect Ratio preservation & Color FBO
     this.gpu = new GPUEngine(this.viewerCanvas);
 
     // 2. Video & UVC Live Camera Manager
@@ -57,6 +60,7 @@ class EasyColorApp {
         activeNode.params.mask = { ...activeNode.params.mask, ...maskState };
         this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
         this.syncMaskUI(maskState);
+        this.historyManager?.push(`Power Window: ${activeNode.name}`, this.nodeGraph.getSnapshot(), true);
       }
     });
 
@@ -70,6 +74,7 @@ class EasyColorApp {
         if (activeNode) {
           this.nodeGraph.updateNodeParams(activeNode.id, event.params);
           this.syncUIFromNodeParams(event.params);
+          this.historyManager?.push(`On-Screen Grade: ${this.directGrader.activeTool.toUpperCase()}`, this.nodeGraph.getSnapshot(), true);
         }
       }
     });
@@ -88,6 +93,7 @@ class EasyColorApp {
         const matchNode = this.nodeGraph.addNode('serial', 'Reference Auto-Match');
         this.nodeGraph.updateNodeParams(matchNode.id, matchParams);
         this.syncUIFromNodeParams(matchParams);
+        this.historyManager?.push('1-Click Auto Look Match', this.nodeGraph.getSnapshot());
       }
     });
 
@@ -111,9 +117,66 @@ class EasyColorApp {
     this.videoManager.loadSyntheticScene('sony-slog3-cine');
   }
 
+  initHistory() {
+    this.historyManager = new HistoryManager({
+      onStateRestore: (snapshot) => {
+        this.nodeGraph.restoreSnapshot(snapshot);
+        const selected = this.nodeGraph.getSelectedNode();
+        if (selected) {
+          this.syncUIFromNodeParams(selected.params);
+        }
+      },
+      onHistoryChange: (state) => {
+        this.updateHistoryUI(state);
+      }
+    });
+
+    // Initial state snapshot
+    this.historyManager.push('Initial Project Setup', this.nodeGraph.getSnapshot());
+  }
+
+  updateHistoryUI(state) {
+    const btnUndo = document.getElementById('btn-undo');
+    const btnRedo = document.getElementById('btn-redo');
+    if (btnUndo) btnUndo.disabled = !state.canUndo;
+    if (btnRedo) btnRedo.disabled = !state.canRedo;
+
+    const listEl = document.getElementById('history-timeline-list');
+    if (listEl) {
+      listEl.innerHTML = '';
+      state.history.forEach((entry, idx) => {
+        const item = document.createElement('div');
+        const isCurrent = idx === state.currentIndex;
+        item.style.padding = '6px 10px';
+        item.style.fontSize = '11px';
+        item.style.borderRadius = '4px';
+        item.style.display = 'flex';
+        item.style.justifyContent = 'space-between';
+        item.style.alignItems = 'center';
+        item.style.cursor = 'pointer';
+        item.style.backgroundColor = isCurrent ? 'rgba(56, 189, 248, 0.2)' : 'transparent';
+        item.style.border = isCurrent ? '1px solid #38bdf8' : '1px solid transparent';
+        item.style.color = isCurrent ? '#38bdf8' : '#cbd5e1';
+
+        item.innerHTML = `
+          <span>${isCurrent ? '▶ ' : ''}<strong>${entry.action}</strong></span>
+          <span style="font-family: monospace; font-size: 10px; color: #94a3b8;">${entry.time}</span>
+        `;
+
+        item.addEventListener('click', () => {
+          this.historyManager.jumpToIndex(idx);
+        });
+
+        listEl.appendChild(item);
+      });
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+  }
+
   initUI() {
     this.activeTab = 'primaries';
-    this.syncUIFromNodeParams(this.nodeGraph.getDefaultNodeParams());
+    const initialNode = this.nodeGraph.getSelectedNode();
+    this.syncUIFromNodeParams(initialNode ? initialNode.params : this.nodeGraph.getDefaultNodeParams());
   }
 
   initEventListeners() {
@@ -126,6 +189,13 @@ class EasyColorApp {
       if (e.target.files && e.target.files[0]) {
         this.handleFileImport(e.target.files[0]);
       }
+    });
+
+    // Undo / Redo / History Buttons
+    document.getElementById('btn-undo')?.addEventListener('click', () => this.historyManager.undo());
+    document.getElementById('btn-redo')?.addEventListener('click', () => this.historyManager.redo());
+    document.getElementById('btn-history-list')?.addEventListener('click', () => {
+      this.modals.showModal('modal-history');
     });
 
     // CineDream Tool Switcher Buttons
@@ -175,6 +245,7 @@ class EasyColorApp {
         if (btn) btn.classList.add('active');
         const statusText = document.getElementById('viewer-status-text');
         if (statusText) statusText.textContent = `LIVE UVC CAMERA STREAMING @ 60FPS`;
+        this.historyManager.push('Start UVC Live Camera', this.nodeGraph.getSnapshot());
       }
     });
 
@@ -193,6 +264,7 @@ class EasyColorApp {
       }
       const cstSelect = document.getElementById('cst-select');
       if (cstSelect) cstSelect.value = "1";
+      this.historyManager.push('Apply Sony S-Log3 CST', this.nodeGraph.getSnapshot());
     });
 
     // CST Camera Input Selector
@@ -202,6 +274,7 @@ class EasyColorApp {
       if (activeNode) {
         activeNode.params.inputColorSpace = cstVal;
         this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+        this.historyManager.push(`Change CST: ${e.target.options[e.target.selectedIndex].text}`, this.nodeGraph.getSnapshot());
       }
     });
 
@@ -234,6 +307,7 @@ class EasyColorApp {
           this.nodeGraph.updateNodeParams(activeNode.id, preset.params);
           this.syncUIFromNodeParams(preset.params);
           this.nodeGraph.render();
+          this.historyManager.push(`Apply Look: ${preset.name}`, this.nodeGraph.getSnapshot());
         }
       }
     });
@@ -284,18 +358,37 @@ class EasyColorApp {
     });
 
     // Node Graph Actions
-    document.getElementById('btn-add-serial')?.addEventListener('click', () => this.nodeGraph.addNode('serial'));
-    document.getElementById('btn-add-parallel')?.addEventListener('click', () => this.nodeGraph.addParallelNode());
-    document.getElementById('btn-add-mixer')?.addEventListener('click', () => this.nodeGraph.addLayerMixerNode());
-    document.getElementById('btn-add-keyer')?.addEventListener('click', () => this.nodeGraph.addNode('qualifier_keyer'));
+    document.getElementById('btn-add-serial')?.addEventListener('click', () => {
+      const n = this.nodeGraph.addNode('serial');
+      this.historyManager.push(`Add Serial Node: ${n.name}`, this.nodeGraph.getSnapshot());
+    });
+    document.getElementById('btn-add-parallel')?.addEventListener('click', () => {
+      this.nodeGraph.addParallelNode();
+      this.historyManager.push('Add Parallel Node', this.nodeGraph.getSnapshot());
+    });
+    document.getElementById('btn-add-mixer')?.addEventListener('click', () => {
+      this.nodeGraph.addLayerMixerNode();
+      this.historyManager.push('Add Layer Mixer Node', this.nodeGraph.getSnapshot());
+    });
+    document.getElementById('btn-add-keyer')?.addEventListener('click', () => {
+      const n = this.nodeGraph.addNode('qualifier_keyer');
+      this.historyManager.push(`Add Keyer Node: ${n.name}`, this.nodeGraph.getSnapshot());
+    });
     document.getElementById('btn-add-window')?.addEventListener('click', () => {
       const winNode = this.nodeGraph.addNode('power_window');
       winNode.params.mask.enabled = true;
       this.nodeGraph.updateNodeParams(winNode.id, winNode.params);
       this.syncUIFromNodeParams(winNode.params);
+      this.historyManager.push(`Add Power Window: ${winNode.name}`, this.nodeGraph.getSnapshot());
     });
-    document.getElementById('btn-delete-node')?.addEventListener('click', () => this.nodeGraph.deleteSelectedNode());
-    document.getElementById('btn-bypass-node')?.addEventListener('click', () => this.nodeGraph.toggleNodeBypass());
+    document.getElementById('btn-delete-node')?.addEventListener('click', () => {
+      this.nodeGraph.deleteSelectedNode();
+      this.historyManager.push('Delete Node', this.nodeGraph.getSnapshot());
+    });
+    document.getElementById('btn-bypass-node')?.addEventListener('click', () => {
+      this.nodeGraph.toggleNodeBypass();
+      this.historyManager.push('Toggle Node Bypass', this.nodeGraph.getSnapshot());
+    });
 
     // A/B Comparison Buttons
     document.getElementById('btn-compare-wipe')?.addEventListener('click', () => {
@@ -451,6 +544,7 @@ class EasyColorApp {
           if (activeNode) {
             activeNode.params[def.key] = val;
             this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+            this.historyManager.push(`Adjust ${def.key} (${activeNode.name})`, this.nodeGraph.getSnapshot(), true);
           }
         });
       }
@@ -493,15 +587,16 @@ class EasyColorApp {
           if (activeNode) {
             activeNode.params[wheel] = activeNode.params[wheel] || { r: 0, g: 0, b: 0, master: 0 };
             if (wheel === 'gamma' || wheel === 'gain') {
-              activeNode.params[wheel].r = 1.0 + r;
-              activeNode.params[wheel].g = 1.0 + g;
-              activeNode.params[wheel].b = 1.0 + b;
+              activeNode.params[wheel].r = Math.max(0.05, 1.0 + r);
+              activeNode.params[wheel].g = Math.max(0.05, 1.0 + g);
+              activeNode.params[wheel].b = Math.max(0.05, 1.0 + b);
             } else {
               activeNode.params[wheel].r = r;
               activeNode.params[wheel].g = g;
               activeNode.params[wheel].b = b;
             }
             this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+            this.historyManager.push(`Color Wheel ${wheel.toUpperCase()} (${activeNode.name})`, this.nodeGraph.getSnapshot(), true);
           }
         };
 
@@ -527,6 +622,7 @@ class EasyColorApp {
             activeNode.params[wheel] = activeNode.params[wheel] || { r: 0, g: 0, b: 0, master: 0 };
             activeNode.params[wheel].master = val;
             this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+            this.historyManager.push(`Master ${wheel.toUpperCase()} (${activeNode.name})`, this.nodeGraph.getSnapshot(), true);
           }
         });
       }
@@ -538,26 +634,27 @@ class EasyColorApp {
     const shapeSelect = document.getElementById('mask-shape-select');
     const invertToggle = document.getElementById('mask-invert-toggle');
 
-    const updateActiveMask = (mutator) => {
+    const updateActiveMask = (mutator, actionLabel = 'Modify Power Window') => {
       const activeNode = this.nodeGraph.getSelectedNode();
       if (activeNode) {
         activeNode.params.mask = activeNode.params.mask || {};
         mutator(activeNode.params.mask);
         this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
         this.powerWindow.setMaskState(activeNode.params.mask);
+        this.historyManager.push(`${actionLabel} (${activeNode.name})`, this.nodeGraph.getSnapshot(), true);
       }
     };
 
     toggle?.addEventListener('change', (e) => {
-      updateActiveMask(m => m.enabled = e.target.checked);
+      updateActiveMask(m => m.enabled = e.target.checked, 'Toggle Power Window');
     });
 
     shapeSelect?.addEventListener('change', (e) => {
-      updateActiveMask(m => m.type = parseInt(e.target.value, 10));
+      updateActiveMask(m => m.type = parseInt(e.target.value, 10), 'Change Mask Shape');
     });
 
     invertToggle?.addEventListener('change', (e) => {
-      updateActiveMask(m => m.invert = e.target.checked);
+      updateActiveMask(m => m.invert = e.target.checked, 'Invert Mask');
     });
 
     const maskSliders = [
@@ -578,7 +675,7 @@ class EasyColorApp {
           const modelVal = def.toModel ? def.toModel(val) : val;
           if (valSpan) valSpan.textContent = def.fmt(modelVal);
 
-          updateActiveMask(m => m[def.key] = modelVal);
+          updateActiveMask(m => m[def.key] = modelVal, `Mask ${def.key}`);
         });
       }
     }
@@ -634,6 +731,7 @@ class EasyColorApp {
   syncUIFromNodeParams(params) {
     if (!params) return;
 
+    // 1. Primary Sliders Sync
     const setSlider = (id, val, valEl, fmt) => {
       const el = document.getElementById(id);
       const span = document.getElementById(valEl);
@@ -652,11 +750,52 @@ class EasyColorApp {
     setSlider('slider-grain', params.filmGrain ?? 0, 'val-grain', (v) => `${Math.round(v * 100)}%`);
     setSlider('slider-vignette', params.vignetteAmount ?? 0, 'val-vignette', (v) => `${Math.round(v * 100)}%`);
 
+    // 2. Color Wheels Puck Position & Master Slider Sync
+    const syncWheel = (wheelName) => {
+      const ring = document.getElementById(`wheel-${wheelName}`);
+      const puck = document.getElementById(`puck-${wheelName}`);
+      const masterSlider = document.getElementById(`master-${wheelName}`);
+      const wData = params[wheelName] || { r: 0, g: 0, b: 0, master: 0 };
+
+      if (masterSlider) {
+        masterSlider.value = wData.master || 0;
+      }
+
+      if (ring && puck) {
+        const rect = ring.getBoundingClientRect();
+        const cx = rect.width / 2 || 48;
+        const cy = rect.height / 2 || 48;
+        const radius = (rect.width || 96) * 0.42;
+
+        let dr = wData.r ?? 0;
+        let dg = wData.g ?? 0;
+        let db = wData.b ?? 0;
+
+        if (wheelName === 'gamma' || wheelName === 'gain') {
+          dr -= 1.0;
+          dg -= 1.0;
+          db -= 1.0;
+        }
+
+        const vx = dr - 0.5 * dg - 0.5 * db;
+        const vy = 0.866 * dg - 0.866 * db;
+        const dist = Math.min(radius, Math.hypot(vx, vy) * radius * 2.0);
+        const angle = Math.atan2(vy, vx);
+
+        puck.style.left = `${cx + Math.cos(angle) * dist}px`;
+        puck.style.top = `${cy + Math.sin(angle) * dist}px`;
+      }
+    };
+
+    ['lift', 'gamma', 'gain', 'offset'].forEach(syncWheel);
+
+    // 3. CST Color Space Selector
     const cstSelect = document.getElementById('cst-select');
     if (cstSelect && params.inputColorSpace !== undefined) {
       cstSelect.value = String(params.inputColorSpace);
     }
 
+    // 4. Power Window Mask
     if (params.mask) {
       this.syncMaskUI(params.mask);
     }

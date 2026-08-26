@@ -1,7 +1,7 @@
 /**
  * EasyColor - DaVinci Resolve Style Node Graph Engine
  * Visual DAG node editor supporting interactive Wire Linking, Serial, Parallel,
- * Layer Mixer, Qualifier Keyers, Power Windows, CST, and LUTs.
+ * Layer Mixer, Qualifier Keyers, Power Windows, CST, LUTs, and complete Node Bypass.
  */
 
 export class NodeGraph {
@@ -16,8 +16,8 @@ export class NodeGraph {
     this.dragOffset = { x: 0, y: 0 };
 
     // Interactive wire linking state
-    this.connectingFrom = null; // { nodeId: string, pinType: 'output-rgb' | 'output-key', x: number, y: number }
-    this.currentMouseWire = null; // { x: number, y: number }
+    this.connectingFrom = null;
+    this.currentMouseWire = null;
 
     this.initDefaultGraph();
     this.render();
@@ -78,6 +78,45 @@ export class NodeGraph {
     };
   }
 
+  // Clamps parameters to safe physical bounds, preventing negative or degenerate values
+  clampParams(params) {
+    if (!params) return this.getDefaultNodeParams();
+    const p = { ...params };
+
+    p.temperature = Math.max(-1.0, Math.min(1.0, p.temperature ?? 0.0));
+    p.tint = Math.max(-1.0, Math.min(1.0, p.tint ?? 0.0));
+    p.exposure = Math.max(-6.0, Math.min(6.0, p.exposure ?? 0.0));
+    p.contrast = Math.max(0.1, Math.min(3.0, p.contrast ?? 1.0));
+    p.pivot = Math.max(0.01, Math.min(0.99, p.pivot ?? 0.435));
+    p.saturation = Math.max(0.0, Math.min(3.0, p.saturation ?? 1.0));
+    p.vibrance = Math.max(-1.0, Math.min(1.0, p.vibrance ?? 0.0));
+    p.filmGrain = Math.max(0.0, Math.min(1.0, p.filmGrain ?? 0.0));
+    p.vignetteAmount = Math.max(0.0, Math.min(1.0, p.vignetteAmount ?? 0.0));
+    p.vignetteFeather = Math.max(0.05, Math.min(1.0, p.vignetteFeather ?? 0.4));
+
+    if (p.gamma) {
+      p.gamma.r = Math.max(0.05, Math.min(4.0, p.gamma.r ?? 1.0));
+      p.gamma.g = Math.max(0.05, Math.min(4.0, p.gamma.g ?? 1.0));
+      p.gamma.b = Math.max(0.05, Math.min(4.0, p.gamma.b ?? 1.0));
+    }
+
+    if (p.gain) {
+      p.gain.r = Math.max(0.0, Math.min(5.0, p.gain.r ?? 1.0));
+      p.gain.g = Math.max(0.0, Math.min(5.0, p.gain.g ?? 1.0));
+      p.gain.b = Math.max(0.0, Math.min(5.0, p.gain.b ?? 1.0));
+    }
+
+    if (p.mask) {
+      p.mask.rx = Math.max(0.02, Math.min(1.0, p.mask.rx ?? 0.3));
+      p.mask.ry = Math.max(0.02, Math.min(1.0, p.mask.ry ?? 0.25));
+      p.mask.x = Math.max(0.0, Math.min(1.0, p.mask.x ?? 0.5));
+      p.mask.y = Math.max(0.0, Math.min(1.0, p.mask.y ?? 0.5));
+      p.mask.feather = Math.max(0.01, Math.min(1.0, p.mask.feather ?? 0.2));
+    }
+
+    return p;
+  }
+
   initDefaultGraph() {
     this.nodes = [
       {
@@ -115,6 +154,23 @@ export class NodeGraph {
     ];
 
     this.selectedNodeId = 'node-1';
+  }
+
+  getSnapshot() {
+    return {
+      nodes: JSON.parse(JSON.stringify(this.nodes)),
+      connections: JSON.parse(JSON.stringify(this.connections)),
+      selectedNodeId: this.selectedNodeId
+    };
+  }
+
+  restoreSnapshot(snapshot) {
+    if (!snapshot || !snapshot.nodes) return;
+    this.nodes = JSON.parse(JSON.stringify(snapshot.nodes));
+    this.connections = JSON.parse(JSON.stringify(snapshot.connections || []));
+    this.selectedNodeId = snapshot.selectedNodeId || this.nodes[0]?.id || null;
+    this.render();
+    this.notifyChange();
   }
 
   addNode(type = 'serial', name = null) {
@@ -233,19 +289,24 @@ export class NodeGraph {
     return this.getNode(this.selectedNodeId);
   }
 
-  updateNodeParams(nodeId, newParams) {
-    const node = this.getNode(nodeId);
-    if (node) {
-      node.params = { ...node.params, ...newParams };
+  selectNode(nodeId) {
+    if (this.getNode(nodeId)) {
+      this.selectedNodeId = nodeId;
+      this.render();
       this.notifyChange();
     }
   }
 
-  // Link two nodes via output -> input connection
+  updateNodeParams(nodeId, newParams) {
+    const node = this.getNode(nodeId);
+    if (node) {
+      node.params = this.clampParams({ ...node.params, ...newParams });
+      this.notifyChange();
+    }
+  }
+
   connectNodes(fromId, toId, type = 'rgb') {
     if (fromId === toId) return;
-
-    // Check if connection already exists
     const exists = this.connections.some(c => c.from === fromId && c.to === toId);
     if (!exists) {
       this.connections.push({ from: fromId, to: toId, type });
@@ -254,7 +315,6 @@ export class NodeGraph {
     }
   }
 
-  // Remove connection
   disconnect(fromId, toId) {
     this.connections = this.connections.filter(c => !(c.from === fromId && c.to === toId));
     this.render();
@@ -324,6 +384,13 @@ export class NodeGraph {
         composite.lutIntensity = p.lutIntensity ?? 1.0;
       }
     }
+
+    // Safeguard composite against extreme limits
+    composite.contrast = Math.max(0.1, Math.min(3.0, composite.contrast));
+    composite.saturation = Math.max(0.0, Math.min(3.0, composite.saturation));
+    composite.exposure = Math.max(-6.0, Math.min(6.0, composite.exposure));
+    composite.temperature = Math.max(-1.0, Math.min(1.0, composite.temperature));
+    composite.tint = Math.max(-1.0, Math.min(1.0, composite.tint));
 
     return composite;
   }
@@ -402,43 +469,53 @@ export class NodeGraph {
     for (let i = 0; i < this.nodes.length; i++) {
       const node = this.nodes[i];
       const isSelected = node.id === this.selectedNodeId;
+      const isEnabled = node.enabled;
 
       const el = document.createElement('div');
-      el.className = `resolve-node ${node.type} ${isSelected ? 'selected' : ''} ${!node.enabled ? 'bypassed' : ''}`;
+      el.className = `resolve-node ${node.type} ${isSelected ? 'selected' : ''} ${!isEnabled ? 'bypassed' : ''}`;
       el.style.left = `${node.x}px`;
       el.style.top = `${node.y}px`;
       el.dataset.id = node.id;
 
       el.innerHTML = `
         <div class="node-header">
-          <span class="node-badge">${i + 1}</span>
+          <span class="node-badge" style="background-color: ${isEnabled ? '#38bdf8' : '#64748b'};">${i + 1}</span>
           <span class="node-title">${node.name}</span>
-          <button class="node-power-btn" title="Bypass Node (Ctrl+D)">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+          <button class="node-power-btn ${!isEnabled ? 'power-off' : ''}" title="${isEnabled ? 'Bypass Node (Ctrl+D)' : 'Enable Node (Ctrl+D)'}">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="${isEnabled ? '#22c55e' : '#ef4444'}" stroke-width="3">
               <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
               <line x1="12" y1="2" x2="12" y2="12"></line>
             </svg>
           </button>
         </div>
         <div class="node-body">
-          <div class="node-type-tag">${node.type.toUpperCase().replace('_', ' ')}</div>
+          <div class="node-type-tag">${isEnabled ? node.type.toUpperCase().replace('_', ' ') : 'BYPASSED'}</div>
         </div>
         <div class="node-pin pin-input-rgb" data-node-id="${node.id}" data-pin-type="input-rgb" title="RGB Input (Drop Wire Here)"></div>
         <div class="node-pin pin-output-rgb" data-node-id="${node.id}" data-pin-type="output-rgb" title="RGB Output (Drag Wire to Connect)"></div>
       `;
 
+      // Power Button: Dedicated Click & Mousedown Listener
+      const powerBtn = el.querySelector('.node-power-btn');
+      powerBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        this.toggleNodeBypass(node.id);
+      });
+      powerBtn.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+      });
+
       // Select & Drag Node Header/Body
       el.addEventListener('mousedown', (e) => {
         if (e.target.closest('.node-power-btn') || e.target.closest('.node-pin')) return;
 
-        this.selectedNodeId = node.id;
+        this.selectNode(node.id);
         this.activeDragNode = node;
         this.dragOffset = {
           x: e.clientX - node.x,
           y: e.clientY - node.y
         };
-        this.render();
-        this.notifyChange();
       });
 
       // Output Pin - Start Wire Dragging

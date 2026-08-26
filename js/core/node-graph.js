@@ -1,6 +1,7 @@
 /**
  * EasyColor - DaVinci Resolve Style Node Graph Engine
- * Visual DAG node editor supporting Serial, Parallel, Layer Mixer, Qualifier Keyers, Power Windows, CST, and LUTs.
+ * Visual DAG node editor supporting interactive Wire Linking, Serial, Parallel,
+ * Layer Mixer, Qualifier Keyers, Power Windows, CST, and LUTs.
  */
 
 export class NodeGraph {
@@ -13,7 +14,10 @@ export class NodeGraph {
     this.selectedNodeId = null;
     this.activeDragNode = null;
     this.dragOffset = { x: 0, y: 0 };
-    this.connectingFromPin = null;
+
+    // Interactive wire linking state
+    this.connectingFrom = null; // { nodeId: string, pinType: 'output-rgb' | 'output-key', x: number, y: number }
+    this.currentMouseWire = null; // { x: number, y: number }
 
     this.initDefaultGraph();
     this.render();
@@ -66,7 +70,7 @@ export class NodeGraph {
         x: 0.5,
         y: 0.5,
         rx: 0.3,
-        ry: 0.3,
+        ry: 0.25,
         rotation: 0.0,
         feather: 0.2,
         invert: false
@@ -80,8 +84,8 @@ export class NodeGraph {
         id: 'node-1',
         name: 'Input CST / Primaries',
         type: 'serial',
-        x: 120,
-        y: 80,
+        x: 100,
+        y: 60,
         enabled: true,
         params: this.getDefaultNodeParams()
       },
@@ -89,8 +93,8 @@ export class NodeGraph {
         id: 'node-2',
         name: 'Tonal Contrast & Look',
         type: 'serial',
-        x: 340,
-        y: 80,
+        x: 320,
+        y: 60,
         enabled: true,
         params: this.getDefaultNodeParams()
       },
@@ -98,8 +102,8 @@ export class NodeGraph {
         id: 'node-3',
         name: 'Skin & Film Emulation',
         type: 'serial',
-        x: 560,
-        y: 80,
+        x: 540,
+        y: 60,
         enabled: true,
         params: this.getDefaultNodeParams()
       }
@@ -126,7 +130,7 @@ export class NodeGraph {
 
     const lastNode = this.nodes[this.nodes.length - 1];
     const newX = lastNode ? lastNode.x + 200 : 150;
-    const newY = lastNode ? lastNode.y : 80;
+    const newY = lastNode ? lastNode.y : 60;
 
     const newNode = {
       id: `node-${Date.now()}`,
@@ -167,7 +171,7 @@ export class NodeGraph {
       name: `Parallel Look 0${nextIdx}`,
       type: 'parallel',
       x: selected.x,
-      y: selected.y + 130,
+      y: selected.y + 120,
       enabled: true,
       params: this.getDefaultNodeParams()
     };
@@ -191,7 +195,7 @@ export class NodeGraph {
       name: `Layer Mixer 0${nextIdx}`,
       type: 'layer_mixer',
       x: (this.nodes[this.nodes.length - 1]?.x || 200) + 180,
-      y: 120,
+      y: 90,
       enabled: true,
       params: this.getDefaultNodeParams()
     };
@@ -235,6 +239,26 @@ export class NodeGraph {
       node.params = { ...node.params, ...newParams };
       this.notifyChange();
     }
+  }
+
+  // Link two nodes via output -> input connection
+  connectNodes(fromId, toId, type = 'rgb') {
+    if (fromId === toId) return;
+
+    // Check if connection already exists
+    const exists = this.connections.some(c => c.from === fromId && c.to === toId);
+    if (!exists) {
+      this.connections.push({ from: fromId, to: toId, type });
+      this.render();
+      this.notifyChange();
+    }
+  }
+
+  // Remove connection
+  disconnect(fromId, toId) {
+    this.connections = this.connections.filter(c => !(c.from === fromId && c.to === toId));
+    this.render();
+    this.notifyChange();
   }
 
   getCompositeParameters() {
@@ -324,28 +348,57 @@ export class NodeGraph {
     svg.style.height = '100%';
     svg.style.pointerEvents = 'none';
 
+    // 1. Render Established Connection Wires
     for (const conn of this.connections) {
       const fromNode = this.getNode(conn.from);
       const toNode = this.getNode(conn.to);
       if (!fromNode || !toNode) continue;
 
-      const x1 = fromNode.x + 140;
-      const y1 = fromNode.y + 40;
+      const x1 = fromNode.x + 130;
+      const y1 = fromNode.y + 35;
       const x2 = toNode.x;
-      const y2 = toNode.y + 40;
+      const y2 = toNode.y + 35;
 
-      const dx = Math.max(50, Math.abs(x2 - x1) * 0.5);
+      const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
       path.setAttribute('d', d);
-      path.setAttribute('class', conn.type === 'key' ? 'wire-key' : 'wire-rgb');
       path.setAttribute('stroke', conn.type === 'key' ? '#38bdf8' : '#22c55e');
       path.setAttribute('stroke-width', '2.5');
       path.setAttribute('fill', 'none');
+      path.style.pointerEvents = 'auto';
+      path.style.cursor = 'pointer';
+
+      // Double-click wire to delete connection
+      path.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        this.disconnect(conn.from, conn.to);
+      });
+
       svg.appendChild(path);
     }
+
+    // 2. Render Live Dragging Wire
+    if (this.connectingFrom && this.currentMouseWire) {
+      const x1 = this.connectingFrom.x;
+      const y1 = this.connectingFrom.y;
+      const x2 = this.currentMouseWire.x;
+      const y2 = this.currentMouseWire.y;
+
+      const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
+      const tempPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+      tempPath.setAttribute('d', d);
+      tempPath.setAttribute('stroke', '#38bdf8');
+      tempPath.setAttribute('stroke-width', '2.5');
+      tempPath.setAttribute('stroke-dasharray', '5,5');
+      tempPath.setAttribute('fill', 'none');
+      svg.appendChild(tempPath);
+    }
+
     this.container.appendChild(svg);
 
+    // 3. Render Nodes and Interactive Connection Pins
     for (let i = 0; i < this.nodes.length; i++) {
       const node = this.nodes[i];
       const isSelected = node.id === this.selectedNodeId;
@@ -370,16 +423,13 @@ export class NodeGraph {
         <div class="node-body">
           <div class="node-type-tag">${node.type.toUpperCase().replace('_', ' ')}</div>
         </div>
-        <div class="node-pin pin-input-rgb" title="RGB Input"></div>
-        <div class="node-pin pin-output-rgb" title="RGB Output"></div>
+        <div class="node-pin pin-input-rgb" data-node-id="${node.id}" data-pin-type="input-rgb" title="RGB Input (Drop Wire Here)"></div>
+        <div class="node-pin pin-output-rgb" data-node-id="${node.id}" data-pin-type="output-rgb" title="RGB Output (Drag Wire to Connect)"></div>
       `;
 
+      // Select & Drag Node Header/Body
       el.addEventListener('mousedown', (e) => {
-        if (e.target.closest('.node-power-btn')) {
-          e.stopPropagation();
-          this.toggleNodeBypass(node.id);
-          return;
-        }
+        if (e.target.closest('.node-power-btn') || e.target.closest('.node-pin')) return;
 
         this.selectedNodeId = node.id;
         this.activeDragNode = node;
@@ -391,15 +441,58 @@ export class NodeGraph {
         this.notifyChange();
       });
 
+      // Output Pin - Start Wire Dragging
+      const outPin = el.querySelector('.pin-output-rgb');
+      outPin.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const rect = this.container.getBoundingClientRect();
+        this.connectingFrom = {
+          nodeId: node.id,
+          pinType: 'output-rgb',
+          x: node.x + 130,
+          y: node.y + 35
+        };
+        this.currentMouseWire = {
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top
+        };
+        this.render();
+      });
+
+      // Input Pin - End Wire Dragging & Connect
+      const inPin = el.querySelector('.pin-input-rgb');
+      inPin.addEventListener('mouseup', (e) => {
+        if (this.connectingFrom && this.connectingFrom.nodeId !== node.id) {
+          e.stopPropagation();
+          this.connectNodes(this.connectingFrom.nodeId, node.id, 'rgb');
+          this.connectingFrom = null;
+          this.currentMouseWire = null;
+          this.render();
+        }
+      });
+
       this.container.appendChild(el);
     }
   }
 
   setupListeners() {
     window.addEventListener('mousemove', (e) => {
+      const rect = this.container.getBoundingClientRect();
+
+      // Node Repositioning
       if (this.activeDragNode) {
-        this.activeDragNode.x = Math.max(20, e.clientX - this.dragOffset.x);
-        this.activeDragNode.y = Math.max(20, e.clientY - this.dragOffset.y);
+        this.activeDragNode.x = Math.max(10, e.clientX - this.dragOffset.x);
+        this.activeDragNode.y = Math.max(10, e.clientY - this.dragOffset.y);
+        this.render();
+      }
+
+      // Live Connection Wire Drawing
+      if (this.connectingFrom) {
+        this.currentMouseWire = {
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top
+        };
         this.render();
       }
     });
@@ -407,6 +500,11 @@ export class NodeGraph {
     window.addEventListener('mouseup', () => {
       if (this.activeDragNode) {
         this.activeDragNode = null;
+      }
+      if (this.connectingFrom) {
+        this.connectingFrom = null;
+        this.currentMouseWire = null;
+        this.render();
       }
     });
 

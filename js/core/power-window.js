@@ -1,6 +1,7 @@
 /**
  * EasyColor - DaVinci Resolve Style Interactive Power Window Gizmo
  * On-screen visual handles for moving, scaling (Rx/Ry), rotating, and feathering masks.
+ * Completely isolated from direct color grading gestures.
  */
 
 export class PowerWindowGizmo {
@@ -14,7 +15,6 @@ export class PowerWindowGizmo {
     this.dragStart = { x: 0, y: 0 };
     this.initialMask = null;
 
-    // Viewport transform mapping
     this.viewRect = { x: 0, y: 0, width: canvas.width, height: canvas.height };
 
     this.currentMask = {
@@ -41,7 +41,6 @@ export class PowerWindowGizmo {
     this.currentMask = { ...this.currentMask, ...maskParams };
   }
 
-  // Convert normalized mask coord [0..1] to canvas screen pixels
   maskToScreen(mx, my) {
     const vr = this.viewRect;
     return {
@@ -50,7 +49,6 @@ export class PowerWindowGizmo {
     };
   }
 
-  // Convert canvas screen pixels to normalized mask coord [0..1]
   screenToMask(sx, sy) {
     const vr = this.viewRect;
     return {
@@ -60,7 +58,7 @@ export class PowerWindowGizmo {
   }
 
   setupListeners() {
-    this.canvas.addEventListener('mousedown', (e) => this.handleMouseDown(e));
+    this.canvas.addEventListener('mousedown', (e) => this.handleMouseDown(e), true);
     window.addEventListener('mousemove', (e) => this.handleMouseMove(e));
     window.addEventListener('mouseup', () => this.handleMouseUp());
   }
@@ -74,13 +72,12 @@ export class PowerWindowGizmo {
     const scaleX = vr.width;
     const scaleY = vr.height;
 
-    const hitRadius = 14;
+    const hitRadius = 18;
 
-    // 1. Center Translate handle
+    // 1. Center Translate Handle
     const dc = Math.hypot(screenX - center.x, screenY - center.y);
     if (dc <= hitRadius) return 'center';
 
-    // Rotation transform helper
     const cosA = Math.cos(m.rotation);
     const sinA = Math.sin(m.rotation);
 
@@ -90,13 +87,13 @@ export class PowerWindowGizmo {
       return { x: center.x + rx * scaleX, y: center.y + ry * scaleY };
     };
 
-    // 2. Rotation handle (at top + 40px)
+    // 2. Rotation Handle
     const rotHandlePt = getRotatedPt(0, -m.ry - 0.08);
     if (Math.hypot(screenX - rotHandlePt.x, screenY - rotHandlePt.y) <= hitRadius) {
       return 'rotate';
     }
 
-    // 3. Sizing handles (Top, Bottom, Left, Right)
+    // 3. Sizing Handles (Top, Bottom, Left, Right)
     const topPt = getRotatedPt(0, -m.ry);
     if (Math.hypot(screenX - topPt.x, screenY - topPt.y) <= hitRadius) return 'top';
 
@@ -109,7 +106,7 @@ export class PowerWindowGizmo {
     const rightPt = getRotatedPt(m.rx, 0);
     if (Math.hypot(screenX - rightPt.x, screenY - rightPt.y) <= hitRadius) return 'right';
 
-    // 4. Feather handle (Outer Ring)
+    // 4. Feather Handle
     const featherPt = getRotatedPt(m.rx * (1.0 + m.feather), 0);
     if (Math.hypot(screenX - featherPt.x, screenY - featherPt.y) <= hitRadius) return 'feather';
 
@@ -144,7 +141,6 @@ export class PowerWindowGizmo {
         else if (hit === 'left' || hit === 'right') this.canvas.style.cursor = 'ew-resize';
         else if (hit === 'top' || hit === 'bottom') this.canvas.style.cursor = 'ns-resize';
         else if (hit === 'feather') this.canvas.style.cursor = 'grab';
-        else this.canvas.style.cursor = 'default';
       }
       return;
     }
@@ -200,7 +196,6 @@ export class PowerWindowGizmo {
     }
   }
 
-  // Draw On-Screen Resolve Gizmo over the canvas
   renderGizmo(ctx) {
     if (!this.currentMask.enabled || !this.visible) return;
 
@@ -214,7 +209,7 @@ export class PowerWindowGizmo {
     ctx.translate(center.x, center.y);
     ctx.rotate(m.rotation);
 
-    // 1. Outer Softness Feather Ring (Dashed)
+    // 1. Softness Feather Outer Boundary (Dashed)
     const featherRx = radiusX * (1.0 + m.feather);
     const featherRy = radiusY * (1.0 + m.feather);
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
@@ -222,12 +217,10 @@ export class PowerWindowGizmo {
     ctx.setLineDash([4, 4]);
 
     if (m.type === 1 || m.type === 3) {
-      // Ellipse / Vignette
       ctx.beginPath();
       ctx.ellipse(0, 0, featherRx, featherRy, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else {
-      // Rectangle
       ctx.strokeRect(-featherRx, -featherRy, featherRx * 2, featherRy * 2);
     }
     ctx.setLineDash([]);
@@ -246,7 +239,7 @@ export class PowerWindowGizmo {
       ctx.strokeRect(-radiusX, -radiusY, radiusX * 2, radiusY * 2);
     }
 
-    // 3. Rotation Stem Line
+    // 3. Rotation Stem Line & Top Handle
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -254,7 +247,6 @@ export class PowerWindowGizmo {
     ctx.lineTo(0, -radiusY - 35);
     ctx.stroke();
 
-    // 4. Rotation Top Handle
     ctx.beginPath();
     ctx.arc(0, -radiusY - 35, 6, 0, Math.PI * 2);
     ctx.fillStyle = '#38bdf8';
@@ -263,7 +255,7 @@ export class PowerWindowGizmo {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // 5. Sizing Handles (Top, Bottom, Left, Right)
+    // 4. Sizing Handles
     const drawHandle = (x, y) => {
       ctx.beginPath();
       ctx.arc(x, y, 5, 0, Math.PI * 2);
@@ -279,10 +271,10 @@ export class PowerWindowGizmo {
     drawHandle(-radiusX, 0); // Left
     drawHandle(radiusX, 0);  // Right
 
-    // 6. Feather Handle on outer ring
+    // 5. Feather Handle
     drawHandle(featherRx, 0);
 
-    // 7. Center Anchor Crosshair
+    // 6. Center Anchor Crosshair
     ctx.beginPath();
     ctx.arc(0, 0, 7, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(56, 189, 248, 0.5)';

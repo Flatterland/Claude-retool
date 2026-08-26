@@ -50,7 +50,17 @@ class EasyColorApp {
       this.handleGraphChange(graphState);
     });
 
-    // 4. CineDream Direct On-Viewer Grader
+    // 4. Interactive Power Window Gizmo
+    this.powerWindow = new PowerWindowGizmo(this.viewerCanvas, (maskState) => {
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode) {
+        activeNode.params.mask = { ...activeNode.params.mask, ...maskState };
+        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+        this.syncMaskUI(maskState);
+      }
+    });
+
+    // 5. CineDream Direct On-Viewer Grader
     this.directGrader = new DirectGrader(this.viewerCanvas, this.gpu, (event) => {
       if (event.type === 'get_state') {
         const activeNode = this.nodeGraph.getSelectedNode();
@@ -63,17 +73,8 @@ class EasyColorApp {
         }
       }
     });
+    this.directGrader.setPowerWindowRef(this.powerWindow);
     this.directGrader.attachToContainer(this.viewerContainer);
-
-    // 5. Interactive Power Window Gizmo
-    this.powerWindow = new PowerWindowGizmo(this.viewerCanvas, (maskState) => {
-      const activeNode = this.nodeGraph.getSelectedNode();
-      if (activeNode) {
-        activeNode.params.mask = { ...activeNode.params.mask, ...maskState };
-        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
-        this.syncMaskUI(maskState);
-      }
-    });
 
     // 6. Scopes Engine
     this.scopes = new ScopesEngine(this.scopeCanvas, { mode: 'waveform' });
@@ -125,6 +126,15 @@ class EasyColorApp {
       if (e.target.files && e.target.files[0]) {
         this.handleFileImport(e.target.files[0]);
       }
+    });
+
+    // CineDream Tool Switcher Buttons
+    document.querySelectorAll('.cinedream-tool-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.cinedream-tool-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.directGrader.setTool(btn.dataset.tool);
+      });
     });
 
     // Real-Time UVC Live Camera Modal & Connect
@@ -303,11 +313,6 @@ class EasyColorApp {
       btn.addEventListener('click', () => this.modals.hideModal());
     });
 
-    // Direct Grader Mode Toggle
-    document.getElementById('toggle-direct-grader')?.addEventListener('change', (e) => {
-      this.directGrader.enabled = e.target.checked;
-    });
-
     // Sliders Realtime Binding
     this.bindSliders();
 
@@ -345,7 +350,6 @@ class EasyColorApp {
     this.resizeCanvases();
   }
 
-  // Universal File Import with Fallback Handling for 4:2:2 / ProRes / Large Files
   handleFileImport(file) {
     if (file.name.endsWith('.cube')) {
       const reader = new FileReader();
@@ -362,7 +366,6 @@ class EasyColorApp {
       return;
     }
 
-    // Video Import with 4:2:2 check
     this.videoManager.loadVideoFile(file);
   }
 

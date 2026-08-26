@@ -114,11 +114,15 @@
     <!-- 1. Viewer Section -->
     <section class="viewer-section">
       <div class="viewer-header-bar">
-        <div class="viewer-header-left">
-          <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); cursor: pointer;">
-            <input type="checkbox" id="toggle-direct-grader" checked style="accent-color: var(--accent-primary);">
-            <span>CineDream™ Point & Click Grading</span>
-          </label>
+        <div class="viewer-header-left" style="display: flex; align-items: center; gap: 6px;">
+          <span style="font-size: 11px; font-weight: 700; color: var(--accent-primary); letter-spacing: 0.5px;">CINEDREAM™</span>
+          <div class="panel-tab-group">
+            <button class="btn cinedream-tool-btn active" data-tool="tonal" title="Tonal Auto Range (Shift+E): Shadows (Lift), Midtones (Gamma), Highlights (Gain)">Tonal (Shift+E)</button>
+            <button class="btn cinedream-tool-btn" data-tool="hsl" title="HSL Target Color Tool (H): Click on ANY color to isolate. Drag=Hue, Alt=Luma, Ctrl=Sat">HSL Target (H)</button>
+            <button class="btn cinedream-tool-btn" data-tool="temp-tint" title="White Balance (T): Drag X=Temp, Drag Y=Tint">Temp / Tint (T)</button>
+            <button class="btn cinedream-tool-btn" data-tool="contrast" title="Contrast & Pivot (C)">Contrast (C)</button>
+            <button class="btn cinedream-tool-btn" data-tool="exposure" title="Global Exposure (E)">Exposure (E)</button>
+          </div>
         </div>
         <div class="viewer-header-right">
           <span style="font-size: 11px; color: var(--text-dim);" id="viewer-status-text">Sony S-Log3 10-Bit Hardware Acceleration Active</span>

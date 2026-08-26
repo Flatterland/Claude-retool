@@ -433,3 +433,18 @@ body {
   font-size: 10px;
   color: var(--text-muted);
 }
+
+/* CineDream Direct Tool Selector Buttons */
+.cinedream-tool-btn {
+  font-size: 10px;
+  padding: 4px 8px;
+  font-weight: 600;
+  border-radius: 4px;
+}
+
+.cinedream-tool-btn.active {
+  background-color: var(--accent-primary);
+  color: #07090e;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
+}

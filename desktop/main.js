@@ -29,7 +29,12 @@ function createWindow() {
   });
 
   // Load the EasyColor Studio App
-  mainWindow.loadFile(path.join(__dirname, '..', 'index.html'));
+  const embeddedApp = path.join(__dirname, 'app', 'index.html');
+  if (fs.existsSync(embeddedApp)) {
+    mainWindow.loadFile(embeddedApp);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '..', 'index.html'));
+  }
 
   mainWindow.on('closed', () => {
     mainWindow = null;

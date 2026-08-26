@@ -7,9 +7,10 @@ export class ABCompare {
     this.container = container;
     this.onCompareChange = onCompareChange || (() => {});
 
-    this.mode = 'off'; // 'off' | 'wipe' | 'side-by-side' | 'bypass'
-    this.splitPos = 0.5; // 0..1
+    this.mode = 'off'; // 'off' | 'wipe' | 'bypass'
+    this.splitPos = 0.5; // 0..1 (video UV space)
     this.isDragging = false;
+    this.viewportRect = { x: 0, y: 0, width: 800, height: 450 };
 
     this.wipeBar = document.createElement('div');
     this.wipeBar.className = 'ab-wipe-bar';
@@ -26,6 +27,15 @@ export class ABCompare {
     this.setupListeners();
   }
 
+  setViewportRect(rect) {
+    if (rect) {
+      this.viewportRect = rect;
+      if (this.mode === 'wipe') {
+        this.updateWipePosition();
+      }
+    }
+  }
+
   setMode(mode) {
     this.mode = mode;
     if (mode === 'wipe') {
@@ -38,20 +48,26 @@ export class ABCompare {
   }
 
   updateWipePosition() {
-    this.wipeBar.style.left = `${this.splitPos * 100}%`;
+    const vr = this.viewportRect;
+    const pxX = vr.x + this.splitPos * vr.width;
+    this.wipeBar.style.left = `${pxX}px`;
+    this.wipeBar.style.top = `${vr.y}px`;
+    this.wipeBar.style.height = `${vr.height}px`;
   }
 
   setupListeners() {
     this.wipeBar.addEventListener('mousedown', (e) => {
       e.stopPropagation();
+      e.preventDefault();
       this.isDragging = true;
     });
 
     window.addEventListener('mousemove', (e) => {
       if (!this.isDragging) return;
       const rect = this.container.getBoundingClientRect();
-      const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-      this.splitPos = x / rect.width;
+      const vr = this.viewportRect;
+      const mouseX = e.clientX - rect.left;
+      this.splitPos = Math.max(0.01, Math.min(0.99, (mouseX - vr.x) / vr.width));
       this.updateWipePosition();
       this.onCompareChange({ mode: this.mode, splitPos: this.splitPos });
     });

@@ -365,6 +365,10 @@ body {
   z-index: 1000;
 }
 
+.modal-overlay.active {
+  display: flex !important;
+}
+
 .modal-dialog {
   background-color: var(--bg-panel);
   border: 1px solid var(--border-color);
@@ -374,6 +378,90 @@ body {
   max-width: 90vw;
   display: none;
   overflow: hidden;
+}
+
+.modal-dialog.active {
+  display: flex !important;
+  flex-direction: column;
+  animation: modalPopIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* A/B Comparison Split Wipe Bar */
+.ab-wipe-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.9), 0 0 20px rgba(0, 0, 0, 0.9);
+  cursor: ew-resize;
+  z-index: 40;
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+
+.wipe-handle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.wipe-line {
+  width: 28px;
+  height: 28px;
+  background: #0284c7;
+  border: 2.5px solid #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.8);
+  cursor: ew-resize;
+  pointer-events: auto;
+  transition: transform 0.15s ease;
+}
+
+.wipe-line:hover {
+  transform: scale(1.15);
+}
+
+.wipe-tag {
+  position: absolute;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 4px;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+.wipe-tag.left {
+  right: 20px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #94a3b8;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.wipe-tag.right {
+  left: 20px;
+  background: rgba(2, 132, 199, 0.92);
+  color: #ffffff;
+  border: 1px solid #38bdf8;
 }
 
 .modal-header {

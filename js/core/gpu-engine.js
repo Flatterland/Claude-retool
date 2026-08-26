@@ -42,6 +42,8 @@ export class GPUEngine {
 
     this.falseColorEnabled = false;
     this.bypassAll = false;
+    this.wipeActive = false;
+    this.wipeSplit = 0.5;
     this.grainTime = 0;
   }
 
@@ -162,6 +164,8 @@ export class GPUEngine {
     uniform float u_vignetteFeather;
     uniform bool u_falseColor;
     uniform bool u_bypass;
+    uniform bool u_wipeActive;
+    uniform float u_wipeSplit;
 
     // Helpers
     vec3 rgb2hsv(vec3 c) {
@@ -487,6 +491,13 @@ export class GPUEngine {
         c = applyFalseColor(getLuma(c));
       }
 
+      // 14. A/B Wipe Split-Screen Compare (Left: Before / Right: After)
+      if (u_wipeActive) {
+        if (v_texCoord.x < u_wipeSplit) {
+          c = baseColor.rgb;
+        }
+      }
+
       fragColor = vec4(clamp(c, 0.0, 10.0), baseColor.a);
     }`;
 
@@ -565,7 +576,9 @@ export class GPUEngine {
       vignetteAmount: gl.getUniformLocation(p, 'u_vignetteAmount'),
       vignetteFeather: gl.getUniformLocation(p, 'u_vignetteFeather'),
       falseColor: gl.getUniformLocation(p, 'u_falseColor'),
-      bypass: gl.getUniformLocation(p, 'u_bypass')
+      bypass: gl.getUniformLocation(p, 'u_bypass'),
+      wipeActive: gl.getUniformLocation(p, 'u_wipeActive'),
+      wipeSplit: gl.getUniformLocation(p, 'u_wipeSplit')
     };
   }
 
@@ -843,6 +856,10 @@ export class GPUEngine {
     gl.uniform1f(this.uniforms.vignetteAmount, params.vignetteAmount ?? 0.0);
     gl.uniform1f(this.uniforms.vignetteFeather, params.vignetteFeather ?? 0.4);
     gl.uniform1i(this.uniforms.bypass, this.bypassAll ? 1 : 0);
+
+    // A/B Wipe Split Uniforms
+    gl.uniform1i(this.uniforms.wipeActive, this.wipeActive ? 1 : 0);
+    gl.uniform1f(this.uniforms.wipeSplit, this.wipeSplit ?? 0.5);
 
     // =========================================================================
     // PASS 1: Clean Color Pass (Always renders genuine image without False Color)

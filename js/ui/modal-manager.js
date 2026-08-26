@@ -7,6 +7,12 @@ export class ModalManager {
     this.overlay = document.getElementById('modal-overlay');
     this.onExportLUT = options.onExportLUT || (() => {});
     this.onApplyAutoMatch = options.onApplyAutoMatch || (() => {});
+
+    this.overlay?.addEventListener('click', (e) => {
+      if (e.target === this.overlay) {
+        this.hideModal();
+      }
+    });
   }
 
   showModal(modalId) {

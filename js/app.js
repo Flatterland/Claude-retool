@@ -104,7 +104,18 @@ class EasyColorApp {
 
     // 9. A/B Compare Splitter
     this.abCompare = new ABCompare(this.viewerContainer, (state) => {
-      this.gpu.bypassAll = (state.mode === 'bypass');
+      if (state.mode === 'wipe') {
+        this.gpu.wipeActive = true;
+        this.gpu.wipeSplit = state.splitPos;
+        this.gpu.bypassAll = false;
+      } else if (state.mode === 'bypass') {
+        this.gpu.wipeActive = false;
+        this.gpu.bypassAll = true;
+      } else {
+        this.gpu.wipeActive = false;
+        this.gpu.bypassAll = false;
+      }
+      document.getElementById('btn-compare-wipe')?.classList.toggle('active', state.mode === 'wipe');
     });
 
     // 10. Modals Manager
@@ -573,6 +584,7 @@ class EasyColorApp {
     const fitRect = this.gpu.computeFittedViewport();
     this.directGrader.setViewportRect(fitRect);
     this.powerWindow.setViewportRect(fitRect);
+    this.abCompare.setViewportRect(fitRect);
 
     const scopeRect = this.scopeCanvas.getBoundingClientRect();
     this.scopeCanvas.width = scopeRect.width || 320;
@@ -916,6 +928,7 @@ class EasyColorApp {
       const fitRect = this.gpu.computeFittedViewport();
       this.directGrader.setViewportRect(fitRect);
       this.powerWindow.setViewportRect(fitRect);
+      this.abCompare.setViewportRect(fitRect);
 
       const compositeParams = this.nodeGraph.getCompositeParameters();
       this.gpu.render(compositeParams);

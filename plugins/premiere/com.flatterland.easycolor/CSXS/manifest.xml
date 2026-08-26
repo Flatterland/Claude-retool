@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.flatterland.easycolor" ExtensionBundleVersion="1.0.0"
+  ExtensionBundleName="EasyColor Studio Premiere Pro Plugin"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <ExtensionList>
+    <Extension Id="com.flatterland.easycolor.panel" Version="1.0.0" />
+  </ExtensionList>
+  <ExecutionEnvironment>
+    <HostList>
+      <!-- Adobe Premiere Pro Compatibility (CC 2020 through Premiere Pro 2024 / 2025 / 2026) -->
+      <Host Name="PPRO" Version="[14.0,26.0]" />
+      <Host Name="AEFT" Version="[17.0,26.0]" />
+    </HostList>
+    <LocaleList>
+      <Locale Code="All" />
+    </LocaleList>
+    <RequiredRuntimeList>
+      <RequiredRuntime Name="CSXS" Version="10.0" />
+    </RequiredRuntimeList>
+  </ExecutionEnvironment>
+  <DispatchInfoList>
+    <Extension Id="com.flatterland.easycolor.panel">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./index.html</MainPath>
+          <ScriptPath>./jsx/premiere.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--allow-file-access</Parameter>
+            <Parameter>--enable-gpu-rasterization</Parameter>
+            <Parameter>--ignore-gpu-blocklist</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>true</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>EasyColor Studio</Menu>
+          <Geometry>
+            <Size>
+              <Height>850</Height>
+              <Width>1200</Width>
+            </Size>
+            <MinSize>
+              <Height>500</Height>
+              <Width>700</Width>
+            </MinSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+  </DispatchInfoList>
+</ExtensionManifest>

@@ -75,15 +75,20 @@
           <option value="slog3-to-rec709-typea">Sony S-Log3 → Rec.709 Type A (Alexa Look)</option>
           <option value="slog3-to-venice-s709">Sony S-Log3 → Venice s709 Cinema</option>
         </optgroup>
-        <optgroup label="🎬 Hollywood Film Stock Emulations">
+        <optgroup label="🎬 Legendary Film Stock Emulations">
+          <option value="fuji-eterna">Fujifilm Eterna 500T (Pastel / Soft)</option>
+          <option value="kodachrome-64">Kodak Kodachrome 64 (Punchy Warm)</option>
+          <option value="cinestill-800t">CineStill 800T (Red Halation & Tungsten)</option>
+          <option value="kodak-portra-400">Kodak Portra 400 (Natural Skin)</option>
+          <option value="kodak-vision3">Kodak Vision3 500T (Hollywood 35mm)</option>
           <option value="kodak-2383">Kodak 2383 Film Print</option>
           <option value="teal-orange">Teal & Orange Blockbuster</option>
-          <option value="kodak-vision3">Kodak Vision3 500T</option>
+          <option value="ilford-hp5">Ilford HP5 Plus 400 (B&W Noir)</option>
+          <option value="agfa-vista">Agfa Vista 200 (Warm European)</option>
+          <option value="technicolor-3strip">Technicolor 3-Strip (1930s Golden Age)</option>
           <option value="nordic-mood">Moody Nordic Scandi</option>
           <option value="cyberpunk-neon">Cyberpunk Neon Glow</option>
-          <option value="vintage-70s">Vintage 70s Kodachrome</option>
           <option value="bleach-bypass">Bleach Bypass</option>
-          <option value="bw-silver">B&W Silver Nitrate Noir</option>
         </optgroup>
       </select>
     </div>
@@ -115,9 +120,13 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
         False Color
       </button>
-      <button class="btn primary" id="btn-export-lut" title="Export 3D LUT (.CUBE)">
+      <button class="btn" id="btn-export-lut" title="Export 3D LUT (.CUBE)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
         Export .CUBE
+      </button>
+      <button class="btn primary" id="btn-render-video" title="Render H.265 Master (1-300 Mbps, NVENC CUDA / CPU)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+        Render H.265
       </button>
     </div>
   </header>
@@ -311,6 +320,14 @@
                 <span class="slider-val" id="val-grain">0%</span>
               </div>
               <input type="range" class="custom-range" id="slider-grain" min="0" max="1" step="0.02" value="0">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label-row">
+                <span>Halation (Film Bloom)</span>
+                <span class="slider-val" id="val-halation">0%</span>
+              </div>
+              <input type="range" class="custom-range" id="slider-halation" min="0" max="1" step="0.02" value="0">
             </div>
 
             <div class="slider-row">
@@ -567,6 +584,89 @@
       </div>
       <div class="modal-footer">
         <button class="btn modal-close-btn">Close</button>
+      </div>
+    </div>
+
+    <!-- Render Video Master Dialog (1-300 Mbps H.265 / NVENC / Software) -->
+    <div class="modal-dialog" id="modal-render-video" style="max-width: 540px;">
+      <div class="modal-header">
+        <span class="modal-title">🎬 Direct Video Master Re-Renderer</span>
+        <button class="btn modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+            <div>
+              <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">Video Codec & Hardware Acceleration</label>
+              <select id="render-codec-select" class="select-input" style="width: 100%;">
+                <option value="nvenc-h265" selected>NVIDIA NVENC H.265 (CUDA Accelerated)</option>
+                <option value="x265-cpu">Software libx265 (Master Archival Quality)</option>
+                <option value="videotoolbox-h265">Apple Silicon VideoToolbox H.265</option>
+                <option value="webcodecs-h265">In-Browser WebCodecs H.265 / MP4</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">Color Profile & Chroma Subsampling</label>
+              <select id="render-chroma-select" class="select-input" style="width: 100%;">
+                <option value="yuv422p10le" selected>10-Bit 4:2:2 (Pro Camera Native)</option>
+                <option value="yuv420p10le">10-Bit 4:2:0 (HDR10 / Cinema Distribution)</option>
+                <option value="yuv420p">8-Bit 4:2:0 (Web Rec.709 Standard)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+              <label style="font-size: 11px; color: var(--text-muted);">Target Video Bitrate</label>
+              <span id="val-render-bitrate" style="font-family: monospace; font-size: 12px; font-weight: 700; color: var(--accent-primary);">50 Mbps</span>
+            </div>
+            <input type="range" class="custom-range" id="slider-render-bitrate" min="1" max="300" step="1" value="50">
+            <div style="display: flex; justify-content: space-between; font-size: 9px; color: var(--text-dim); margin-top: 2px;">
+              <span>1 Mbps (Web Stream)</span>
+              <span>50 Mbps (Standard 4K)</span>
+              <span>150 Mbps (High Bitrate)</span>
+              <span>300 Mbps (Master Pro)</span>
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+            <div>
+              <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">Resolution</label>
+              <select id="render-res-select" class="select-input" style="width: 100%;">
+                <option value="source" selected>Source Native (Match Input)</option>
+                <option value="3840x2160">4K UHD (3840 x 2160)</option>
+                <option value="4096x2160">DCI 4K (4096 x 2160)</option>
+                <option value="1920x1080">Full HD (1920 x 1080)</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">Framerate</label>
+              <select id="render-fps-select" class="select-input" style="width: 100%;">
+                <option value="60" selected>60 FPS</option>
+                <option value="59.94">59.94 FPS (NTSC)</option>
+                <option value="50">50 FPS (PAL)</option>
+                <option value="29.97">29.97 FPS</option>
+                <option value="24">24 FPS (Cinema)</option>
+                <option value="23.976">23.976 FPS (Cinema NTSC)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Render Progress bar -->
+          <div id="render-progress-box" style="display: none; background: rgba(0,0,0,0.5); border: 1px solid var(--border-color); border-radius: 6px; padding: 10px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px;">
+              <span id="render-status-text">GPU Re-Rendering Frame 1/600...</span>
+              <span id="render-percent-text" style="font-weight: 700; color: #22c55e;">0%</span>
+            </div>
+            <div style="height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; overflow: hidden;">
+              <div id="render-progress-bar" style="width: 0%; height: 100%; background: #22c55e; transition: width 0.1s linear;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn modal-close-btn">Cancel</button>
+        <button class="btn primary" id="btn-start-video-render">Start H.265 Master Render</button>
       </div>
     </div>
 

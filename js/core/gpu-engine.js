@@ -1,7 +1,7 @@
 /**
  * EasyColor - GPU Rendering & Color Grading Shader Engine
  * High-performance WebGL2 32-bit floating-point pipeline with Aspect Ratio Preservation, S-Log3 CST,
- * and Isolated Offscreen Color FBO so Color Pickers & Scopes always read true pristine image colors.
+ * Optical Film Halation Simulation, and Isolated Offscreen Color FBO.
  */
 
 export class GPUEngine {
@@ -150,6 +150,11 @@ export class GPUEngine {
     uniform float u_maskFeather;
     uniform bool u_maskInvert;
 
+    // Optical Halation Simulation
+    uniform float u_halationAmount;
+    uniform float u_halationThreshold;
+    uniform float u_halationRadius;
+
     // Film Effects
     uniform float u_filmGrain;
     uniform float u_grainTime;
@@ -286,6 +291,36 @@ export class GPUEngine {
       float b = texture(curveTex, vec2(clamp(color.b, 0.0, 1.0), 0.625)).b;
       float master = texture(curveTex, vec2(clamp(getLuma(color), 0.0, 1.0), 0.875)).a;
       return vec3(r, g, b) * master;
+    }
+
+    // Optical Film Halation Simulation
+    vec3 applyHalation(vec3 color, vec2 uv) {
+      if (u_halationAmount <= 0.001) return color;
+
+      float thresh = u_halationThreshold > 0.0 ? u_halationThreshold : 0.65;
+      vec2 texel = (1.0 / u_resolution) * (max(0.5, u_halationRadius) * 4.5);
+      vec3 bloom = vec3(0.0);
+      float totalWeight = 0.0;
+
+      for (int i = 0; i < 8; i++) {
+        float angle = float(i) * 0.78539816; // 45 degrees
+        vec2 offset = vec2(cos(angle), sin(angle)) * texel;
+        vec3 sCol = texture(u_sourceTexture, uv + offset).rgb;
+        float sLum = getLuma(sCol);
+        float over = max(0.0, sLum - thresh) / (1.0 - thresh + 0.001);
+        float w = over * over;
+        
+        // Emulsion red scattering profile (warm red/amber bleed)
+        vec3 hTint = vec3(1.0, 0.28, 0.08);
+        bloom += sCol * hTint * w;
+        totalWeight += w;
+      }
+
+      if (totalWeight > 0.0001) {
+        bloom /= 8.0;
+        color += bloom * u_halationAmount * 1.6;
+      }
+      return color;
     }
 
     float calculateQualifierMatte(vec3 color) {
@@ -427,7 +462,12 @@ export class GPUEngine {
         return;
       }
 
-      // 10. Film Grain
+      // 10. Optical Film Halation
+      if (u_halationAmount > 0.0) {
+        c = applyHalation(c, v_texCoord);
+      }
+
+      // 11. Film Grain
       if (u_filmGrain > 0.0) {
         float luma = getLuma(c);
         float grainWeight = 4.0 * luma * (1.0 - luma);
@@ -435,14 +475,14 @@ export class GPUEngine {
         c += vec3(grain);
       }
 
-      // 11. Vignette
+      // 12. Vignette
       if (u_vignetteAmount > 0.0) {
         float dist = length((v_texCoord - vec2(0.5)) * vec2(u_resolution.x / u_resolution.y, 1.0));
         float vig = smoothstep(u_vignetteFeather, u_vignetteFeather + 0.5, dist);
         c *= (1.0 - vig * u_vignetteAmount);
       }
 
-      // 12. False Color Mode (Diagnostic Output)
+      // 13. False Color Mode (Diagnostic Output)
       if (u_falseColor) {
         c = applyFalseColor(getLuma(c));
       }
@@ -517,6 +557,9 @@ export class GPUEngine {
       maskRotation: gl.getUniformLocation(p, 'u_maskRotation'),
       maskFeather: gl.getUniformLocation(p, 'u_maskFeather'),
       maskInvert: gl.getUniformLocation(p, 'u_maskInvert'),
+      halationAmount: gl.getUniformLocation(p, 'u_halationAmount'),
+      halationThreshold: gl.getUniformLocation(p, 'u_halationThreshold'),
+      halationRadius: gl.getUniformLocation(p, 'u_halationRadius'),
       filmGrain: gl.getUniformLocation(p, 'u_filmGrain'),
       grainTime: gl.getUniformLocation(p, 'u_grainTime'),
       vignetteAmount: gl.getUniformLocation(p, 'u_vignetteAmount'),
@@ -789,8 +832,14 @@ export class GPUEngine {
       gl.uniform1i(this.uniforms.useMask, 0);
     }
 
+    // Halation Uniforms
+    gl.uniform1f(this.uniforms.halationAmount, params.halationAmount ?? 0.0);
+    gl.uniform1f(this.uniforms.halationThreshold, params.halationThreshold ?? 0.65);
+    gl.uniform1f(this.uniforms.halationRadius, params.halationRadius ?? 1.0);
+
+    // Film Grain & Vignette
     gl.uniform1f(this.uniforms.filmGrain, params.filmGrain ?? 0.0);
-    gl.uniform1f(this.uniforms.grainTime, this.grainTime);
+    gl.uniform1f(this.grainTime, this.grainTime);
     gl.uniform1f(this.uniforms.vignetteAmount, params.vignetteAmount ?? 0.0);
     gl.uniform1f(this.uniforms.vignetteFeather, params.vignetteFeather ?? 0.4);
     gl.uniform1i(this.uniforms.bypass, this.bypassAll ? 1 : 0);
@@ -820,11 +869,9 @@ export class GPUEngine {
     gl.viewport(fit.x, glBottomY, fit.width, fit.height);
 
     if (this.falseColorEnabled) {
-      // Render False Color to Screen Display
       gl.uniform1i(this.uniforms.falseColor, 1);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     } else {
-      // Clean Blit to Screen Display
       gl.uniform1i(this.uniforms.falseColor, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
@@ -832,7 +879,6 @@ export class GPUEngine {
     gl.bindVertexArray(null);
   }
 
-  // Reads genuine 32-bit float / 8-bit true graded pixel values, NEVER corrupted by False Color
   readPixel(u, v) {
     const gl = this.gl;
     const fit = this.currentViewRect;

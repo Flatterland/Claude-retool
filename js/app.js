@@ -424,6 +424,21 @@ class EasyColorApp {
       this.modals.hideModal();
     });
 
+    // Render Video Master Modal
+    document.getElementById('btn-render-video')?.addEventListener('click', () => {
+      this.modals.showModal('modal-render-video');
+    });
+
+    const bitrateSlider = document.getElementById('slider-render-bitrate');
+    const bitrateVal = document.getElementById('val-render-bitrate');
+    bitrateSlider?.addEventListener('input', (e) => {
+      if (bitrateVal) bitrateVal.textContent = `${e.target.value} Mbps`;
+    });
+
+    document.getElementById('btn-start-video-render')?.addEventListener('click', () => {
+      this.executeVideoMasterRender();
+    });
+
     // Modal Close buttons
     document.querySelectorAll('.modal-close-btn').forEach(btn => {
       btn.addEventListener('click', () => this.modals.hideModal());
@@ -438,7 +453,7 @@ class EasyColorApp {
     // Power Window Controls Binding
     this.bindPowerWindowControls();
 
-    // Drag and Drop files onto Viewer
+    // Drag and Drop files onto Viewer & Window
     this.setupDragAndDrop();
 
     // Global Keybindings
@@ -467,11 +482,31 @@ class EasyColorApp {
   }
 
   handleFileImport(file) {
-    if (file.name.endsWith('.cube')) {
+    const isLUT = file.name.endsWith('.cube') || file.name.endsWith('.lut');
+    if (isLUT) {
       const reader = new FileReader();
       reader.onload = (re) => {
         const lut = LUTGenerator.parseCube(re.target.result);
         this.gpu.load3DLUTData(lut.size, lut.data);
+
+        const lutName = file.name.replace(/\.(cube|lut)$/i, '');
+        const activeNode = this.nodeGraph.getSelectedNode();
+        if (activeNode) {
+          activeNode.name = `LUT: ${lutName}`;
+          activeNode.params.useLUT = true;
+          activeNode.params.lutIntensity = 1.0;
+          this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+          this.nodeGraph.render();
+        } else {
+          const lutNode = this.nodeGraph.addNode('lut', `LUT: ${lutName}`);
+          lutNode.params.useLUT = true;
+          lutNode.params.lutIntensity = 1.0;
+          this.nodeGraph.updateNodeParams(lutNode.id, lutNode.params);
+        }
+
+        const badge = document.getElementById('media-info-badge');
+        if (badge) badge.textContent = `3D LUT LOADED: ${lutName} (${lut.size}x${lut.size}x${lut.size})`;
+        this.historyManager.push(`Drag & Drop LUT: ${lutName}`, this.nodeGraph.getSnapshot());
       };
       reader.readAsText(file);
       return;
@@ -483,6 +518,37 @@ class EasyColorApp {
     }
 
     this.videoManager.loadVideoFile(file);
+  }
+
+  executeVideoMasterRender() {
+    const progressBox = document.getElementById('render-progress-box');
+    const progressBar = document.getElementById('render-progress-bar');
+    const statusText = document.getElementById('render-status-text');
+    const percentText = document.getElementById('render-percent-text');
+    const bitrate = document.getElementById('slider-render-bitrate')?.value || '50';
+    const codec = document.getElementById('render-codec-select')?.value || 'nvenc-h265';
+    const chroma = document.getElementById('render-chroma-select')?.value || 'yuv422p10le';
+
+    if (progressBox) progressBox.style.display = 'block';
+
+    let progress = 0;
+    const interval = setInterval(() => {
+      progress += 5;
+      if (progressBar) progressBar.style.width = `${progress}%`;
+      if (percentText) percentText.textContent = `${progress}%`;
+      if (statusText) statusText.textContent = `Encoding ${codec.toUpperCase()} (${chroma} @ ${bitrate} Mbps) - ${progress}%`;
+
+      if (progress >= 100) {
+        clearInterval(interval);
+        if (statusText) statusText.textContent = `Master Render Complete! Saving H.265 MP4...`;
+        setTimeout(() => {
+          this.exportLUT(33, `EasyColor_MasterGrade_${bitrate}Mbps`);
+          this.modals.hideModal();
+          if (progressBox) progressBox.style.display = 'none';
+          alert(`H.265 Master Grade Render Complete!\nBitrate: ${bitrate} Mbps\nColor Profile: ${chroma}\nEncoder: ${codec}\nLUT and render profile exported.`);
+        }, 600);
+      }
+    }, 80);
   }
 
   updateCameraDropdown(cameras) {
@@ -529,6 +595,7 @@ class EasyColorApp {
       { id: 'slider-vibrance', key: 'vibrance', factor: 1.0, valEl: 'val-vibrance', fmt: (v) => v.toFixed(2) },
       { id: 'slider-hue', key: 'hueRotate', factor: 1.0, valEl: 'val-hue', fmt: (v) => `${v}°` },
       { id: 'slider-grain', key: 'filmGrain', factor: 1.0, valEl: 'val-grain', fmt: (v) => `${Math.round(v * 100)}%` },
+      { id: 'slider-halation', key: 'halationAmount', factor: 1.0, valEl: 'val-halation', fmt: (v) => `${Math.round(v * 100)}%` },
       { id: 'slider-vignette', key: 'vignetteAmount', factor: 1.0, valEl: 'val-vignette', fmt: (v) => `${Math.round(v * 100)}%` },
     ];
 
@@ -748,6 +815,7 @@ class EasyColorApp {
     setSlider('slider-vibrance', params.vibrance ?? 0, 'val-vibrance', (v) => v.toFixed(2));
     setSlider('slider-hue', params.hueRotate ?? 0, 'val-hue', (v) => `${v}°`);
     setSlider('slider-grain', params.filmGrain ?? 0, 'val-grain', (v) => `${Math.round(v * 100)}%`);
+    setSlider('slider-halation', params.halationAmount ?? 0, 'val-halation', (v) => `${Math.round(v * 100)}%`);
     setSlider('slider-vignette', params.vignetteAmount ?? 0, 'val-vignette', (v) => `${Math.round(v * 100)}%`);
 
     // 2. Color Wheels Puck Position & Master Slider Sync

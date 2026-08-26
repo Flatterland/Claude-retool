@@ -1,7 +1,6 @@
 /**
  * EasyColor - CineDream Direct On-Viewer Gesture Engine
- * Point-and-click direct grading on footage: click on shadows, midtones, highlights, skin, or sky
- * and drag to raise, lower, tint, warm/cool, or recolor immediately.
+ * Point-and-click direct grading on footage with Aspect-Ratio aware coordinate mapping.
  */
 
 export class DirectGrader {
@@ -14,11 +13,11 @@ export class DirectGrader {
     this.isDragging = false;
     this.dragStartX = 0;
     this.dragStartY = 0;
-    this.activeZone = null; // 'shadows' | 'midtones' | 'highlights' | 'skin' | 'sky' | 'foliage'
-    this.activeMode = 'exposure'; // 'exposure' | 'color-tint' | 'saturation' | 'contrast'
+    this.activeZone = null;
+    this.activeMode = 'exposure';
     this.initialParamState = null;
+    this.viewRect = { x: 0, y: 0, width: canvas.width, height: canvas.height };
 
-    // HUD overlay canvas
     this.hudCanvas = document.createElement('canvas');
     this.hudCanvas.className = 'direct-grader-hud';
     this.hudCanvas.style.position = 'absolute';
@@ -30,7 +29,7 @@ export class DirectGrader {
     this.hudCanvas.style.zIndex = '10';
     this.hudCtx = this.hudCanvas.getContext('2d');
 
-    this.currentMousePos = { x: -1, y: -1, u: 0, v: 0 };
+    this.currentMousePos = { x: -1, y: -1, u: 0, v: 0, inside: false };
     this.hoverPixel = { r: 0, g: 0, b: 0, luma: 0, h: 0, s: 0, v: 0 };
 
     this.setupListeners();
@@ -42,10 +41,15 @@ export class DirectGrader {
     this.resizeHUD();
   }
 
+  setViewportRect(rect) {
+    this.viewRect = rect;
+  }
+
   resizeHUD() {
     const rect = this.canvas.getBoundingClientRect();
     this.hudCanvas.width = rect.width * (window.devicePixelRatio || 1);
     this.hudCanvas.height = rect.height * (window.devicePixelRatio || 1);
+    this.hudCtx.setTransform(1, 0, 0, 1, 0, 0);
     this.hudCtx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
   }
 
@@ -63,11 +67,15 @@ export class DirectGrader {
 
   getNormalizedCoords(e) {
     const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const u = Math.max(0, Math.min(1, x / rect.width));
-    const v = Math.max(0, Math.min(1, y / rect.height));
-    return { x, y, u, v, width: rect.width, height: rect.height };
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    const vr = this.viewRect;
+    const inside = (sx >= vr.x && sx <= vr.x + vr.width && sy >= vr.y && sy <= vr.y + vr.height);
+    const u = Math.max(0, Math.min(1, (sx - vr.x) / Math.max(1, vr.width)));
+    const v = Math.max(0, Math.min(1, (sy - vr.y) / Math.max(1, vr.height)));
+
+    return { x: sx, y: sy, u, v, width: rect.width, height: rect.height, inside };
   }
 
   rgb2hsv(r, g, b) {
@@ -97,19 +105,15 @@ export class DirectGrader {
     let zoneType = 'midtones';
     let colorTag = '#38bdf8';
 
-    // Vector recognition
-    // Skin Tone vector: Hue ~ 15° to 35° (0.04 to 0.10) with moderate saturation
     if (h >= 0.02 && h <= 0.11 && s >= 0.12 && luma >= 0.15 && luma <= 0.85) {
       zoneName = 'SKIN TONE';
       zoneType = 'skin';
       colorTag = '#f472b6';
     } else if (h >= 0.50 && h <= 0.68 && s >= 0.15) {
-      // Sky / Blue
       zoneName = 'SKY / BLUE';
       zoneType = 'sky';
       colorTag = '#60a5fa';
     } else if (h >= 0.20 && h <= 0.45 && s >= 0.15) {
-      // Foliage / Green
       zoneName = 'FOLIAGE / GREEN';
       zoneType = 'foliage';
       colorTag = '#4ade80';
@@ -135,6 +139,11 @@ export class DirectGrader {
     const coords = this.getNormalizedCoords(e);
     this.currentMousePos = coords;
 
+    if (!coords.inside) {
+      this.clearHUD();
+      return;
+    }
+
     const pixel = this.gpu.readPixel(coords.u, coords.v);
     this.hoverPixel = {
       ...pixel,
@@ -147,6 +156,8 @@ export class DirectGrader {
   handleMouseDown(e) {
     if (!this.enabled || e.button !== 0) return;
     const coords = this.getNormalizedCoords(e);
+    if (!coords.inside) return;
+
     this.isDragging = true;
     this.dragStartX = coords.x;
     this.dragStartY = coords.y;
@@ -155,7 +166,6 @@ export class DirectGrader {
     const detection = this.detectZoneAndVector(pixel.r, pixel.g, pixel.b);
     this.activeZone = detection.zoneType;
 
-    // Detect modifier key
     if (e.shiftKey) {
       this.activeMode = 'color-tint';
     } else if (e.altKey) {
@@ -166,7 +176,6 @@ export class DirectGrader {
       this.activeMode = 'exposure';
     }
 
-    // Capture initial state from host app
     this.initialParamState = this.onGradeChange({ type: 'get_state' });
     this.drawDragHUD(0, 0);
   }
@@ -178,7 +187,7 @@ export class DirectGrader {
     const currentY = e.clientY - rect.top;
 
     const deltaX = currentX - this.dragStartX;
-    const deltaY = this.dragStartY - currentY; // Invert Y so up is positive
+    const deltaY = this.dragStartY - currentY;
 
     this.applyGestureDelta(deltaX, deltaY);
     this.drawDragHUD(deltaX, deltaY);
@@ -195,31 +204,25 @@ export class DirectGrader {
       const expDelta = deltaY * sensitivity;
 
       if (this.activeZone === 'shadows') {
-        // Raise/lower Lift
         newParams.lift = newParams.lift || { r: 0, g: 0, b: 0, master: 0 };
         newParams.lift.master = (this.initialParamState.lift?.master || 0) + expDelta * 0.4;
       } else if (this.activeZone === 'highlights') {
-        // Raise/lower Gain
         newParams.gain = newParams.gain || { r: 1, g: 1, b: 1, master: 0 };
         newParams.gain.master = (this.initialParamState.gain?.master || 0) + expDelta * 0.5;
       } else if (this.activeZone === 'skin') {
-        // Adjust exposure specifically in midtone/skin warmth
         newParams.midtones = newParams.midtones || { r: 0, g: 0, b: 0 };
         newParams.midtones.r = (this.initialParamState.midtones?.r || 0) + expDelta * 0.2;
         newParams.midtones.g = (this.initialParamState.midtones?.g || 0) + expDelta * 0.15;
       } else {
-        // Midtones / Gamma exposure
         newParams.exposure = (this.initialParamState.exposure || 0) + expDelta;
       }
 
-      // Horizontal adjusts saturation concurrently
       if (Math.abs(deltaX) > 5) {
         const satDelta = deltaX * sensitivity;
         newParams.saturation = Math.max(0, (this.initialParamState.saturation ?? 1.0) + satDelta);
       }
 
     } else if (this.activeMode === 'color-tint') {
-      // Shift Temperature (X) and Tint (Y)
       const tempDelta = deltaX * colorSensitivity;
       const tintDelta = deltaY * colorSensitivity;
       newParams.temperature = Math.max(-1, Math.min(1, (this.initialParamState.temperature || 0) + tempDelta));
@@ -257,15 +260,14 @@ export class DirectGrader {
 
   drawHoverHUD() {
     const ctx = this.hudCtx;
-    const { x, y, width, height } = this.currentMousePos;
-    if (x < 0 || y < 0 || !this.enabled) return;
+    const { x, y, width, height, inside } = this.currentMousePos;
+    if (x < 0 || y < 0 || !this.enabled || !inside) return;
 
     this.clearHUD();
 
     const p = this.hoverPixel;
     const loupeRadius = 24;
 
-    // Loupe ring
     ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, loupeRadius, 0, Math.PI * 2);
@@ -275,7 +277,6 @@ export class DirectGrader {
     ctx.shadowBlur = 8;
     ctx.stroke();
 
-    // Crosshair center
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -283,7 +284,6 @@ export class DirectGrader {
     ctx.moveTo(x, y - 6); ctx.lineTo(x, y + 6);
     ctx.stroke();
 
-    // Floating Badge with Zone Name & RGB/IRE readout
     const badgeX = Math.min(width - 160, Math.max(10, x + 32));
     const badgeY = Math.min(height - 70, Math.max(20, y - 20));
 
@@ -294,7 +294,6 @@ export class DirectGrader {
     ctx.fill();
     ctx.stroke();
 
-    // Text details
     ctx.fillStyle = p.colorTag || '#38bdf8';
     ctx.font = 'bold 11px system-ui, sans-serif';
     ctx.fillText(p.zoneName || 'TARGET', badgeX + 10, badgeY + 18);
@@ -322,7 +321,6 @@ export class DirectGrader {
 
     ctx.save();
 
-    // Connecting motion vector
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 2;
     ctx.setLineDash([4, 4]);
@@ -332,7 +330,6 @@ export class DirectGrader {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Anchor origin ring
     ctx.beginPath();
     ctx.arc(startX, startY, 8, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(56, 189, 248, 0.4)';
@@ -340,7 +337,6 @@ export class DirectGrader {
     ctx.strokeStyle = '#38bdf8';
     ctx.stroke();
 
-    // Dynamic drag ring
     ctx.beginPath();
     ctx.arc(curX, curY, 20, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
@@ -349,7 +345,6 @@ export class DirectGrader {
     ctx.fill();
     ctx.stroke();
 
-    // Status readout overlay
     const readoutX = curX + 28;
     const readoutY = curY - 10;
     ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';

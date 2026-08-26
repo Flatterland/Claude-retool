@@ -1,6 +1,6 @@
 /**
  * EasyColor - GPU Rendering & Color Grading Shader Engine
- * High-performance WebGL2 32-bit floating-point pipeline with Native S-Log3 / S-Gamut3.Cine to Rec.709 CST.
+ * High-performance WebGL2 32-bit floating-point pipeline with Aspect Ratio Preservation & S-Log3 CST.
  */
 
 export class GPUEngine {
@@ -24,6 +24,9 @@ export class GPUEngine {
     this.floatBufferExt = gl.getExtension('EXT_color_buffer_float');
     this.floatLinearExt = gl.getExtension('OES_texture_float_linear');
 
+    // Query GPU texture capabilities
+    this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 8192;
+
     this.initBuffers();
     this.initShaders();
     this.initTextures();
@@ -31,6 +34,10 @@ export class GPUEngine {
 
     this.viewportWidth = canvas.width;
     this.viewportHeight = canvas.height;
+    this.sourceWidth = 3840;
+    this.sourceHeight = 2160;
+    this.currentViewRect = { x: 0, y: 0, width: canvas.width, height: canvas.height };
+
     this.falseColorEnabled = false;
     this.bypassAll = false;
     this.grainTime = 0;
@@ -89,7 +96,7 @@ export class GPUEngine {
     uniform vec2 u_resolution;
 
     // Color Space Transform (CST)
-    uniform int u_inputColorSpace; // 0: Rec.709, 1: Sony S-Log3/S-Gamut3.Cine, 2: ARRI Log-C3, 3: Canon C-Log3
+    uniform int u_inputColorSpace; // 0: Rec.709, 1: Sony S-Log3/S-Gamut3.Cine, 2: ARRI Log-C3
 
     // Node Parameters
     uniform vec3 u_temperatureTint;
@@ -153,7 +160,6 @@ export class GPUEngine {
 
     // Native Mathematical Sony S-Log3 / S-Gamut3.Cine to Rec.709 Transform
     vec3 convertSLog3ToRec709(vec3 slog) {
-      // 1. S-Log3 OETF inverse to Linear (Sony official formula)
       vec3 lin;
       for (int i = 0; i < 3; i++) {
         float y = slog[i];
@@ -164,7 +170,6 @@ export class GPUEngine {
         }
       }
       
-      // 2. S-Gamut3.Cine to Rec.709 Matrix
       mat3 sGamut3CineTo709 = mat3(
          1.5866, -0.0914, -0.0045,
         -0.4947,  1.1498, -0.1077,
@@ -172,7 +177,6 @@ export class GPUEngine {
       );
       vec3 lin709 = sGamut3CineTo709 * lin;
       
-      // 3. Highlight roll-off & Tone mapping to Rec.709 gamma 2.4
       vec3 out709;
       for (int i = 0; i < 3; i++) {
         float x = max(0.0, lin709[i]);
@@ -182,9 +186,7 @@ export class GPUEngine {
       return out709;
     }
 
-    // ARRI Log-C3 to Rec.709 Transform
     vec3 convertLogC3ToRec709(vec3 logc) {
-      // LogC to Linear
       vec3 lin;
       const float cut = 0.010591;
       const float a = 5.555556;
@@ -201,7 +203,6 @@ export class GPUEngine {
           lin[i] = (y - f) / e;
         }
       }
-      // ARRI Wide Gamut to Rec.709 Matrix
       mat3 awgTo709 = mat3(
          1.6175, -0.0709, -0.0002,
         -0.5372,  1.1211, -0.0817,
@@ -305,26 +306,25 @@ export class GPUEngine {
       if (!u_useMask || u_maskType == 0) return 1.0;
       vec2 center = u_maskCenter;
       vec2 d = uv - center;
-      float aspect = u_resolution.x / max(u_resolution.y, 1.0);
-      d.x *= aspect;
 
       float cosA = cos(u_maskRotation);
       float sinA = sin(u_maskRotation);
       vec2 rotD = vec2(d.x * cosA - d.y * sinA, d.x * sinA + d.y * cosA);
 
       float mask = 1.0;
-      if (u_maskType == 1) {
+      if (u_maskType == 1 || u_maskType == 3) {
+        // Ellipse or Vignette
         vec2 radii = max(u_maskSize, vec2(0.01));
         float dist = length(rotD / radii);
         float feather = max(u_maskFeather, 0.001);
         mask = 1.0 - smoothstep(1.0 - feather, 1.0 + feather, dist);
       } else if (u_maskType == 2) {
-        float dist = rotD.y / max(u_maskSize.y, 0.01);
-        float feather = max(u_maskFeather, 0.001);
+        // Rectangle
+        vec2 halfSize = max(u_maskSize, vec2(0.01));
+        vec2 dBox = abs(rotD) - halfSize;
+        float dist = max(dBox.x, dBox.y);
+        float feather = max(u_maskFeather, 0.001) * 0.5;
         mask = 1.0 - smoothstep(-feather, feather, dist);
-      } else if (u_maskType == 3) {
-        float dist = length(uv - vec2(0.5));
-        mask = 1.0 - smoothstep(0.3, 0.8, dist);
       }
 
       if (u_maskInvert) mask = 1.0 - mask;
@@ -358,10 +358,8 @@ export class GPUEngine {
 
       // 0. Native Input Color Space Transform (CST)
       if (u_inputColorSpace == 1) {
-        // Sony S-Log3 / S-Gamut3.Cine to Rec.709
         c = convertSLog3ToRec709(c);
       } else if (u_inputColorSpace == 2) {
-        // ARRI Log-C3 to Rec.709
         c = convertLogC3ToRec709(c);
       }
 
@@ -626,24 +624,84 @@ export class GPUEngine {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveData);
   }
 
-  uploadVideoFrame(videoElement) {
+  uploadVideoFrame(sourceElement) {
     const gl = this.gl;
+    const w = sourceElement.videoWidth || sourceElement.naturalWidth || sourceElement.width || 3840;
+    const h = sourceElement.videoHeight || sourceElement.naturalHeight || sourceElement.height || 2160;
+    this.sourceWidth = w;
+    this.sourceHeight = h;
+
     gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoElement);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceElement);
   }
 
   uploadImage(imageElement) {
     const gl = this.gl;
+    this.sourceWidth = imageElement.naturalWidth || imageElement.width || 3840;
+    this.sourceHeight = imageElement.naturalHeight || imageElement.height || 2160;
+
     gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imageElement);
+  }
+
+  // Calculate Aspect-Ratio Preserving Destination Box (Letterbox / Pillarbox)
+  computeFittedViewport() {
+    const canvasW = this.canvas.width;
+    const canvasH = this.canvas.height;
+    const srcW = this.sourceWidth || 3840;
+    const srcH = this.sourceHeight || 2160;
+
+    const srcAspect = srcW / srcH;
+    const canvasAspect = canvasW / Math.max(1, canvasH);
+
+    let fitW, fitH, offX, offY;
+    if (srcAspect > canvasAspect) {
+      // Source is wider than canvas -> Letterbox (black bars top & bottom)
+      fitW = canvasW;
+      fitH = canvasW / srcAspect;
+      offX = 0;
+      offY = (canvasH - fitH) / 2;
+    } else {
+      // Source is taller than canvas -> Pillarbox (black bars left & right)
+      fitH = canvasH;
+      fitW = canvasH * srcAspect;
+      offX = (canvasW - fitW) / 2;
+      offY = 0;
+    }
+
+    this.currentViewRect = {
+      x: Math.round(offX),
+      y: Math.round(offY),
+      width: Math.round(fitW),
+      height: Math.round(fitH),
+      srcWidth: srcW,
+      srcHeight: srcH,
+      aspect: srcAspect
+    };
+
+    return this.currentViewRect;
   }
 
   render(params, targetFramebuffer = null) {
     const gl = this.gl;
     this.grainTime += 0.016;
 
+    const fit = this.computeFittedViewport();
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, targetFramebuffer);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+
+    if (!targetFramebuffer) {
+      // Clear entire canvas with studio dark background
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.clearColor(0.027, 0.035, 0.055, 1.0); // #07090e
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      // Render fitted aspect-ratio box (OpenGL Y starts from bottom)
+      const glBottomY = this.canvas.height - (fit.y + fit.height);
+      gl.viewport(fit.x, glBottomY, fit.width, fit.height);
+    } else {
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    }
 
     gl.useProgram(this.program);
 
@@ -662,7 +720,7 @@ export class GPUEngine {
     gl.uniform1i(this.uniforms.useLUT, (this.hasLUT && (params.useLUT !== false)) ? 1 : 0);
     gl.uniform1f(this.uniforms.lutIntensity, params.lutIntensity ?? 1.0);
     gl.uniform1i(this.uniforms.inputColorSpace, params.inputColorSpace ?? 0);
-    gl.uniform2f(this.uniforms.resolution, this.canvas.width, this.canvas.height);
+    gl.uniform2f(this.uniforms.resolution, fit.width, fit.height);
 
     const temp = params.temperature ?? 0.0;
     const tint = params.tint ?? 0.0;
@@ -718,7 +776,7 @@ export class GPUEngine {
       gl.uniform1i(this.uniforms.useMask, 1);
       gl.uniform1i(this.uniforms.maskType, mask.type || 1);
       gl.uniform2f(this.uniforms.maskCenter, mask.x ?? 0.5, mask.y ?? 0.5);
-      gl.uniform2f(this.uniforms.maskSize, mask.rx ?? 0.3, mask.ry ?? 0.3);
+      gl.uniform2f(this.uniforms.maskSize, mask.rx ?? 0.3, mask.ry ?? 0.25);
       gl.uniform1f(this.uniforms.maskRotation, mask.rotation ?? 0.0);
       gl.uniform1f(this.uniforms.maskFeather, mask.feather ?? 0.2);
       gl.uniform1i(this.uniforms.maskInvert, mask.invert ? 1 : 0);
@@ -740,10 +798,13 @@ export class GPUEngine {
 
   readPixel(u, v) {
     const gl = this.gl;
-    const x = Math.floor(Math.max(0, Math.min(1, u)) * (this.canvas.width - 1));
-    const y = Math.floor((1.0 - Math.max(0, Math.min(1, v))) * (this.canvas.height - 1));
+    const fit = this.currentViewRect;
+    const x = Math.floor(fit.x + Math.max(0, Math.min(1, u)) * (fit.width - 1));
+    const y = Math.floor(fit.y + Math.max(0, Math.min(1, v)) * (fit.height - 1));
+    const glY = this.canvas.height - 1 - y;
+
     const pixel = new Uint8Array(4);
-    gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    gl.readPixels(x, glY, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     return {
       r: pixel[0] / 255,
       g: pixel[1] / 255,
@@ -760,6 +821,5 @@ export class GPUEngine {
     this.canvas.height = height;
     this.viewportWidth = width;
     this.viewportHeight = height;
-    this.gl.viewport(0, 0, width, height);
   }
 }

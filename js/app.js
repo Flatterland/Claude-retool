@@ -1,13 +1,14 @@
 /**
  * EasyColor - Master Application Coordinator
  * Connects WebGL2 32-bit float GPU Engine, Video Manager, UVC Live Camera, Resolve Node Graph,
- * CineDream Direct Grader, Scopes Engine, Palette Scanner, Curves, and LUT Exporter.
+ * CineDream Direct Grader, Power Window Gizmo, Scopes Engine, Palette Scanner, Curves, and LUT Exporter.
  */
 
 import { GPUEngine } from './core/gpu-engine.js';
 import { VideoManager } from './core/video-manager.js';
 import { NodeGraph } from './core/node-graph.js';
 import { DirectGrader } from './core/direct-grader.js';
+import { PowerWindowGizmo } from './core/power-window.js';
 import { LUTGenerator } from './core/lut-generator.js';
 import { ScopesEngine } from './tools/scopes-engine.js';
 import { PaletteScanner } from './tools/palette-scanner.js';
@@ -34,7 +35,7 @@ class EasyColorApp {
   }
 
   initCoreEngines() {
-    // 1. WebGL2 GPU Engine
+    // 1. WebGL2 GPU Engine with Aspect Ratio preservation
     this.gpu = new GPUEngine(this.viewerCanvas);
 
     // 2. Video & UVC Live Camera Manager
@@ -64,10 +65,20 @@ class EasyColorApp {
     });
     this.directGrader.attachToContainer(this.viewerContainer);
 
-    // 5. Scopes Engine
+    // 5. Interactive Power Window Gizmo
+    this.powerWindow = new PowerWindowGizmo(this.viewerCanvas, (maskState) => {
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode) {
+        activeNode.params.mask = { ...activeNode.params.mask, ...maskState };
+        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+        this.syncMaskUI(maskState);
+      }
+    });
+
+    // 6. Scopes Engine
     this.scopes = new ScopesEngine(this.scopeCanvas, { mode: 'waveform' });
 
-    // 6. Palette Scanner
+    // 7. Palette Scanner
     this.paletteScanner = new PaletteScanner({
       onPaletteExtracted: (palette, stats) => {
         this.modals.updatePaletteModal(palette, stats);
@@ -79,17 +90,17 @@ class EasyColorApp {
       }
     });
 
-    // 7. Curves Editor
+    // 8. Curves Editor
     this.curvesEditor = new CurvesEditor(this.curvesCanvas, (curves) => {
       this.gpu.updateCurvesData(curves.red, curves.green, curves.blue, curves.master);
     });
 
-    // 8. A/B Compare Splitter
+    // 9. A/B Compare Splitter
     this.abCompare = new ABCompare(this.viewerContainer, (state) => {
       this.gpu.bypassAll = (state.mode === 'bypass');
     });
 
-    // 9. Modals Manager
+    // 10. Modals Manager
     this.modals = new ModalManager({
       onExportLUT: (size, name) => this.exportLUT(size, name),
       onApplyAutoMatch: () => this.applyAutoMatch()
@@ -112,7 +123,7 @@ class EasyColorApp {
 
     document.getElementById('file-input-video')?.addEventListener('change', (e) => {
       if (e.target.files && e.target.files[0]) {
-        this.videoManager.loadVideoFile(e.target.files[0]);
+        this.handleFileImport(e.target.files[0]);
       }
     });
 
@@ -222,6 +233,7 @@ class EasyColorApp {
         document.querySelectorAll('.tab-nav-btn').forEach(b => b.classList.remove('active'));
         document.querySelectorAll('.workspace-tab-content').forEach(c => c.classList.remove('active'));
         btn.classList.add('active');
+        this.activeTab = btn.dataset.tab;
         const targetTab = document.getElementById(`tab-${btn.dataset.tab}`);
         if (targetTab) targetTab.classList.add('active');
       });
@@ -243,7 +255,12 @@ class EasyColorApp {
     document.getElementById('btn-add-parallel')?.addEventListener('click', () => this.nodeGraph.addParallelNode());
     document.getElementById('btn-add-mixer')?.addEventListener('click', () => this.nodeGraph.addLayerMixerNode());
     document.getElementById('btn-add-keyer')?.addEventListener('click', () => this.nodeGraph.addNode('qualifier_keyer'));
-    document.getElementById('btn-add-window')?.addEventListener('click', () => this.nodeGraph.addNode('power_window'));
+    document.getElementById('btn-add-window')?.addEventListener('click', () => {
+      const winNode = this.nodeGraph.addNode('power_window');
+      winNode.params.mask.enabled = true;
+      this.nodeGraph.updateNodeParams(winNode.id, winNode.params);
+      this.syncUIFromNodeParams(winNode.params);
+    });
     document.getElementById('btn-delete-node')?.addEventListener('click', () => this.nodeGraph.deleteSelectedNode());
     document.getElementById('btn-bypass-node')?.addEventListener('click', () => this.nodeGraph.toggleNodeBypass());
 
@@ -297,6 +314,9 @@ class EasyColorApp {
     // Color Wheels Binding
     this.bindColorWheels();
 
+    // Power Window Controls Binding
+    this.bindPowerWindowControls();
+
     // Drag and Drop files onto Viewer
     this.setupDragAndDrop();
 
@@ -325,6 +345,27 @@ class EasyColorApp {
     this.resizeCanvases();
   }
 
+  // Universal File Import with Fallback Handling for 4:2:2 / ProRes / Large Files
+  handleFileImport(file) {
+    if (file.name.endsWith('.cube')) {
+      const reader = new FileReader();
+      reader.onload = (re) => {
+        const lut = LUTGenerator.parseCube(re.target.result);
+        this.gpu.load3DLUTData(lut.size, lut.data);
+      };
+      reader.readAsText(file);
+      return;
+    }
+
+    if (file.type.startsWith('image/')) {
+      this.videoManager.loadImageFile(file);
+      return;
+    }
+
+    // Video Import with 4:2:2 check
+    this.videoManager.loadVideoFile(file);
+  }
+
   updateCameraDropdown(cameras) {
     const select = document.getElementById('camera-device-select');
     if (!select) return;
@@ -343,6 +384,10 @@ class EasyColorApp {
     this.viewerCanvas.height = rect.height;
     this.gpu.resize(rect.width, rect.height);
     this.directGrader.resizeHUD();
+
+    const fitRect = this.gpu.computeFittedViewport();
+    this.directGrader.setViewportRect(fitRect);
+    this.powerWindow.setViewportRect(fitRect);
 
     const scopeRect = this.scopeCanvas.getBoundingClientRect();
     this.scopeCanvas.width = scopeRect.width || 320;
@@ -462,6 +507,84 @@ class EasyColorApp {
     }
   }
 
+  bindPowerWindowControls() {
+    const toggle = document.getElementById('mask-enable-toggle');
+    const shapeSelect = document.getElementById('mask-shape-select');
+    const invertToggle = document.getElementById('mask-invert-toggle');
+
+    const updateActiveMask = (mutator) => {
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode) {
+        activeNode.params.mask = activeNode.params.mask || {};
+        mutator(activeNode.params.mask);
+        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+        this.powerWindow.setMaskState(activeNode.params.mask);
+      }
+    };
+
+    toggle?.addEventListener('change', (e) => {
+      updateActiveMask(m => m.enabled = e.target.checked);
+    });
+
+    shapeSelect?.addEventListener('change', (e) => {
+      updateActiveMask(m => m.type = parseInt(e.target.value, 10));
+    });
+
+    invertToggle?.addEventListener('change', (e) => {
+      updateActiveMask(m => m.invert = e.target.checked);
+    });
+
+    const maskSliders = [
+      { id: 'slider-mask-x', key: 'x', valEl: 'val-mask-x', fmt: v => v.toFixed(2) },
+      { id: 'slider-mask-y', key: 'y', valEl: 'val-mask-y', fmt: v => v.toFixed(2) },
+      { id: 'slider-mask-rx', key: 'rx', valEl: 'val-mask-rx', fmt: v => v.toFixed(2) },
+      { id: 'slider-mask-ry', key: 'ry', valEl: 'val-mask-ry', fmt: v => v.toFixed(2) },
+      { id: 'slider-mask-rot', key: 'rotation', valEl: 'val-mask-rot', fmt: v => `${Math.round(v * 180 / Math.PI)}°`, toModel: deg => deg * Math.PI / 180, fromModel: rad => rad * 180 / Math.PI },
+      { id: 'slider-mask-feather', key: 'feather', valEl: 'val-mask-feather', fmt: v => `${Math.round(v * 100)}%` },
+    ];
+
+    for (const def of maskSliders) {
+      const el = document.getElementById(def.id);
+      const valSpan = document.getElementById(def.valEl);
+      if (el) {
+        el.addEventListener('input', () => {
+          let val = parseFloat(el.value);
+          const modelVal = def.toModel ? def.toModel(val) : val;
+          if (valSpan) valSpan.textContent = def.fmt(modelVal);
+
+          updateActiveMask(m => m[def.key] = modelVal);
+        });
+      }
+    }
+  }
+
+  syncMaskUI(mask) {
+    if (!mask) return;
+    const toggle = document.getElementById('mask-enable-toggle');
+    const shapeSelect = document.getElementById('mask-shape-select');
+    const invertToggle = document.getElementById('mask-invert-toggle');
+
+    if (toggle) toggle.checked = !!mask.enabled;
+    if (shapeSelect) shapeSelect.value = String(mask.type || 1);
+    if (invertToggle) invertToggle.checked = !!mask.invert;
+
+    const setSlider = (id, val, valEl, fmt) => {
+      const el = document.getElementById(id);
+      const span = document.getElementById(valEl);
+      if (el && val !== undefined) el.value = val;
+      if (span && val !== undefined && fmt) span.textContent = fmt(val);
+    };
+
+    setSlider('slider-mask-x', mask.x ?? 0.5, 'val-mask-x', v => v.toFixed(2));
+    setSlider('slider-mask-y', mask.y ?? 0.5, 'val-mask-y', v => v.toFixed(2));
+    setSlider('slider-mask-rx', mask.rx ?? 0.3, 'val-mask-rx', v => v.toFixed(2));
+    setSlider('slider-mask-ry', mask.ry ?? 0.25, 'val-mask-ry', v => v.toFixed(2));
+    setSlider('slider-mask-rot', ((mask.rotation ?? 0) * 180 / Math.PI), 'val-mask-rot', deg => `${Math.round(deg)}°`);
+    setSlider('slider-mask-feather', mask.feather ?? 0.2, 'val-mask-feather', v => `${Math.round(v * 100)}%`);
+
+    this.powerWindow.setMaskState(mask);
+  }
+
   setupDragAndDrop() {
     const dropzone = this.viewerContainer;
     dropzone.addEventListener('dragover', (e) => {
@@ -477,19 +600,7 @@ class EasyColorApp {
       e.preventDefault();
       dropzone.classList.remove('drag-over');
       if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-        const file = e.dataTransfer.files[0];
-        if (file.type.startsWith('video/')) {
-          this.videoManager.loadVideoFile(file);
-        } else if (file.type.startsWith('image/')) {
-          this.videoManager.loadImageFile(file);
-        } else if (file.name.endsWith('.cube')) {
-          const reader = new FileReader();
-          reader.onload = (re) => {
-            const lut = LUTGenerator.parseCube(re.target.result);
-            this.gpu.load3DLUTData(lut.size, lut.data);
-          };
-          reader.readAsText(file);
-        }
+        this.handleFileImport(e.dataTransfer.files[0]);
       }
     });
   }
@@ -519,6 +630,10 @@ class EasyColorApp {
     if (cstSelect && params.inputColorSpace !== undefined) {
       cstSelect.value = String(params.inputColorSpace);
     }
+
+    if (params.mask) {
+      this.syncMaskUI(params.mask);
+    }
   }
 
   handleGraphChange(state) {
@@ -536,6 +651,7 @@ class EasyColorApp {
         badge.textContent = `${meta.width}x${meta.height} 4K 10-Bit @ ${meta.fps || 60}FPS`;
       }
     }
+    this.resizeCanvases();
   }
 
   handleTimeUpdate(current, duration) {
@@ -557,13 +673,27 @@ class EasyColorApp {
 
   startRenderLoop() {
     const loop = () => {
+      // 1. Upload active video source frame
       const source = this.videoManager.getActiveSource();
       if (source) {
         this.gpu.uploadVideoFrame(source);
       }
 
+      // 2. Compute fitted viewport and render WebGL with accurate aspect ratio
+      const fitRect = this.gpu.computeFittedViewport();
+      this.directGrader.setViewportRect(fitRect);
+      this.powerWindow.setViewportRect(fitRect);
+
       const compositeParams = this.nodeGraph.getCompositeParameters();
       this.gpu.render(compositeParams);
+
+      // 3. Render Power Window Interactive Gizmo on top
+      const hudCtx = this.directGrader.hudCtx;
+      if (compositeParams.mask && compositeParams.mask.enabled) {
+        this.powerWindow.renderGizmo(hudCtx);
+      }
+
+      // 4. Render Scopes
       this.scopes.render(this.viewerCanvas);
 
       requestAnimationFrame(loop);

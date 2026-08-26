@@ -1,7 +1,7 @@
 /**
  * EasyColor - Video Decoder, Playback & Real-time UVC Webcam / Capture Card Manager
  * Supports 4K 60FPS H.265/HEVC, UVC live camera streaming, 10-bit hardware decode,
- * frame stepping, drag-and-drop, and synthetic 4K test streams.
+ * high-res stills, drag-and-drop, and multi-format error fallbacks.
  */
 
 export class VideoManager {
@@ -17,9 +17,11 @@ export class VideoManager {
     this.video.muted = true;
     this.video.autoplay = true;
     this.video.loop = true;
+    this.video.preload = 'auto';
 
     this.liveStream = null;
     this.currentCameraId = null;
+    this.currentBlobUrl = null;
 
     this.isPlaying = false;
     this.fps = 60;
@@ -46,6 +48,7 @@ export class VideoManager {
         type: this.mediaType,
         width: this.video.videoWidth,
         height: this.video.videoHeight,
+        aspectRatio: this.video.videoWidth / Math.max(1, this.video.videoHeight),
         duration: this.duration,
         fps: this.fps
       });
@@ -62,7 +65,17 @@ export class VideoManager {
       this.isPlaying = false;
     });
 
-    // Enumerate connected UVC cameras if mediaDevices is supported
+    // Error handling for unsupported codecs (e.g. ProRes 422 MOV or 10-bit 4:2:2 HEVC)
+    this.video.addEventListener('error', (e) => {
+      const err = this.video.error;
+      console.warn('HTML5 Video Decoder Error:', err);
+      let msg = 'Could not decode video file.';
+      if (err && err.code === 4) {
+        msg = 'This video format (e.g. 10-bit 4:2:2 or Apple ProRes) requires hardware decoder support that your browser OS lacks. Try exporting as 10-bit 4:2:0 H.265 / H.264, or importing image frame stills (PNG/TIFF/JPEG).';
+      }
+      alert(msg);
+    });
+
     if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
       navigator.mediaDevices.addEventListener('devicechange', () => {
         this.enumerateCameras();
@@ -71,7 +84,6 @@ export class VideoManager {
     }
   }
 
-  // Enumerate all UVC Webcams and HDMI Capture Cards
   async enumerateCameras() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
     try {
@@ -85,7 +97,6 @@ export class VideoManager {
     }
   }
 
-  // Start Real-Time Live UVC Camera Stream
   async startLiveCamera(deviceId = null, resolution = '4k') {
     this.stopLiveCamera();
 
@@ -121,16 +132,19 @@ export class VideoManager {
       const track = stream.getVideoTracks()[0];
       const settings = track ? track.getSettings() : {};
 
+      const camW = settings.width || this.video.videoWidth || 3840;
+      const camH = settings.height || this.video.videoHeight || 2160;
+
       this.onLoaded({
         type: 'live-camera',
         deviceName: track ? track.label : 'UVC Camera',
-        width: settings.width || this.video.videoWidth || 3840,
-        height: settings.height || this.video.videoHeight || 2160,
+        width: camW,
+        height: camH,
+        aspectRatio: camW / Math.max(1, camH),
         fps: settings.frameRate || 60,
         duration: Infinity
       });
 
-      // Refresh camera labels if permissions just granted
       this.enumerateCameras();
       return true;
     } catch (err) {
@@ -140,7 +154,6 @@ export class VideoManager {
     }
   }
 
-  // Stop Live Camera
   stopLiveCamera() {
     if (this.liveStream) {
       this.liveStream.getTracks().forEach(t => t.stop());
@@ -153,37 +166,64 @@ export class VideoManager {
 
   loadVideoFile(file) {
     this.stopLiveCamera();
-    const url = URL.createObjectURL(file);
-    this.video.src = url;
+    if (this.currentBlobUrl) {
+      URL.revokeObjectURL(this.currentBlobUrl);
+    }
+    this.currentBlobUrl = URL.createObjectURL(file);
+    this.video.src = this.currentBlobUrl;
     this.mediaType = 'video';
     this.video.load();
     this.video.play().then(() => {
       this.isPlaying = true;
-    }).catch(() => {
+    }).catch((err) => {
+      console.warn('Playback autoplay notice:', err);
       this.isPlaying = false;
     });
   }
 
-  loadImageFile(file) {
+  async loadImageFile(file) {
     this.stopLiveCamera();
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      this.currentImage = img;
+    try {
+      // Use createImageBitmap with unmolested color space for maximum 10-bit / HDR fidelity
+      const bitmap = await createImageBitmap(file, {
+        colorSpaceConversion: 'none',
+        premultiplyAlpha: 'none'
+      });
+      this.currentImage = bitmap;
       this.mediaType = 'image';
       this.isPlaying = false;
       this.duration = 0;
       this.currentTime = 0;
       this.onLoaded({
         type: 'image',
-        width: img.naturalWidth,
-        height: img.naturalHeight,
+        width: bitmap.width,
+        height: bitmap.height,
+        aspectRatio: bitmap.width / Math.max(1, bitmap.height),
         duration: 0,
         fps: 0
       });
-    };
-    img.src = url;
+    } catch (err) {
+      // Fallback Image element
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        this.currentImage = img;
+        this.mediaType = 'image';
+        this.isPlaying = false;
+        this.duration = 0;
+        this.currentTime = 0;
+        this.onLoaded({
+          type: 'image',
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+          aspectRatio: img.naturalWidth / Math.max(1, img.naturalHeight),
+          duration: 0,
+          fps: 0
+        });
+      };
+      img.src = url;
+    }
   }
 
   loadSyntheticScene(sceneName = 'sony-slog3-cine') {
@@ -198,6 +238,7 @@ export class VideoManager {
       name: sceneName,
       width: 3840,
       height: 2160,
+      aspectRatio: 3840 / 2160,
       duration: this.duration,
       fps: 60
     });

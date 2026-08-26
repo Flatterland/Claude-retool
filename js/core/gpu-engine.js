@@ -74,10 +74,38 @@ export class GPUEngine {
     gl.bindVertexArray(null);
   }
 
+  /**
+   * Pick the best render-target format this GPU actually supports.
+   *
+   * The engine used to allocate every framebuffer as RGBA/UNSIGNED_BYTE, i.e.
+   * 8 bits per channel, while the UI advertised a 32-bit float pipeline. That
+   * is what produced banding in skies and gradients: the grade was computed at
+   * full precision in the shader and then immediately quantised to 8 bits on
+   * the way into the next stage, once per node.
+   *
+   * EXT_color_buffer_float was already being queried in the constructor and
+   * then never used for the image path. Now it decides the format, and we fall
+   * back honestly rather than silently.
+   */
+  selectWorkingFormat() {
+    const gl = this.gl;
+    if (this.floatBufferExt) {
+      // Half float is plenty for a 10- or 12-bit source and costs half the
+      // bandwidth of full float at 4K.
+      return { internal: gl.RGBA16F, format: gl.RGBA, type: gl.HALF_FLOAT, name: 'RGBA16F' };
+    }
+    // WebGL2 guarantees RGB10_A2 as a colour-renderable format even without
+    // the float extension, so a 10-bit source still survives.
+    return { internal: gl.RGB10_A2, format: gl.RGBA, type: gl.UNSIGNED_INT_2_10_10_10_REV, name: 'RGB10_A2' };
+  }
+
   initColorBuffer() {
     const gl = this.gl;
     const w = Math.max(1, this.canvas.width || 1920);
     const h = Math.max(1, this.canvas.height || 1080);
+
+    this.workingFormat = this.selectWorkingFormat();
+    const fmt = this.workingFormat;
 
     const createFBO = () => {
       const tex = gl.createTexture();
@@ -86,11 +114,23 @@ export class GPUEngine {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, fmt.internal, w, h, 0, fmt.format, fmt.type, null);
 
       const fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+
+      // A format the driver will not render to must be caught here, not
+      // discovered as a black viewer.
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      if (status !== gl.FRAMEBUFFER_COMPLETE) {
+        console.warn(
+          `EasyColor: ${fmt.name} render targets are not supported on this GPU ` +
+          `(status 0x${status.toString(16)}); falling back to 8-bit. Expect banding.`
+        );
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        this.workingFormat = { internal: gl.RGBA, format: gl.RGBA, type: gl.UNSIGNED_BYTE, name: 'RGBA8' };
+      }
       return { fbo, tex };
     };
 
@@ -810,13 +850,29 @@ export class GPUEngine {
     const gl = this.gl;
     if (!sourceElement) return;
 
-    let srcW = sourceElement.videoWidth || sourceElement.naturalWidth || sourceElement.width || 3840;
-    let srcH = sourceElement.videoHeight || sourceElement.naturalHeight || sourceElement.height || 2160;
+    const srcW = sourceElement.videoWidth || sourceElement.naturalWidth || sourceElement.width || 3840;
+    const srcH = sourceElement.videoHeight || sourceElement.naturalHeight || sourceElement.height || 2160;
+
+    // A frame with no dimensions yet (a video element before metadata loads)
+    // would otherwise allocate a zero-sized texture and blank the viewer.
+    if (srcW <= 0 || srcH <= 0) return;
+
+    const sizeChanged = srcW !== this.sourceWidth || srcH !== this.sourceHeight;
     this.sourceWidth = srcW;
     this.sourceHeight = srcH;
 
     gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceElement);
+
+    if (sizeChanged || !this.sourceTextureAllocated) {
+      // texImage2D reallocates the whole texture. Doing that every frame at
+      // 4K meant a 33MB allocation and free on each tick; now it happens only
+      // when the source resolution actually changes.
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceElement);
+      this.sourceTextureAllocated = true;
+    } else {
+      // Write into the existing allocation.
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, sourceElement);
+    }
   }
 
   computeFittedViewport() {
@@ -1147,8 +1203,11 @@ export class GPUEngine {
 
     const gl = this.gl;
     if (this.colorTexture) {
+      // Reallocate at the working format, not at 8-bit: resizing the viewer
+      // must not quietly downgrade the pipeline.
+      const fmt = this.workingFormat || this.selectWorkingFormat();
       gl.bindTexture(gl.TEXTURE_2D, this.colorTexture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, Math.max(1, width), Math.max(1, height), 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, fmt.internal, Math.max(1, width), Math.max(1, height), 0, fmt.format, fmt.type, null);
     }
   }
 }

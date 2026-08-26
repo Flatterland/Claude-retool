@@ -5,6 +5,7 @@
  * and HistoryManager (Undo/Redo & Action Stack).
  */
 
+import { shouldIgnoreKeyEvent, isPrimaryModifier } from './ui/keyboard.js';
 import { GPUEngine } from './core/gpu-engine.js';
 import { VideoManager } from './core/video-manager.js';
 import { NodeGraph } from './core/node-graph.js';
@@ -629,7 +630,29 @@ class EasyColorApp {
 
     // Global Keybindings (CineDream Parity: Space, J/K/L, B, 1/2/3)
     window.addEventListener('keydown', (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      // Undo and redo first: they are the only combinations here that want a
+      // modifier, and the toolbar has advertised them in its tooltips since
+      // the buttons were added without ever binding a key.
+      if (isPrimaryModifier(e) && (e.key === 'z' || e.key === 'Z')) {
+        if (shouldIgnoreKeyEvent(e, { allowModifiers: true })) return;
+        e.preventDefault();
+        if (e.shiftKey) {
+          this.historyManager.redo();
+        } else {
+          this.historyManager.undo();
+        }
+        this.markDirty();
+        return;
+      }
+      if (isPrimaryModifier(e) && (e.key === 'y' || e.key === 'Y')) {
+        if (shouldIgnoreKeyEvent(e, { allowModifiers: true })) return;
+        e.preventDefault();
+        this.historyManager.redo();
+        this.markDirty();
+        return;
+      }
+
+      if (shouldIgnoreKeyEvent(e)) return;
       if (e.code === 'Space') {
         e.preventDefault();
         this.videoManager.togglePlay();
@@ -644,14 +667,29 @@ class EasyColorApp {
       } else if (e.key === 'b' || e.key === 'B') {
         this.gpu.bypassAll = !this.gpu.bypassAll;
         document.getElementById('btn-compare-bypass')?.classList.toggle('active', this.gpu.bypassAll);
+        this.markDirty();
       } else if ((e.key === '1' || e.key === '2' || e.key === '3') && !e.shiftKey) {
         e.preventDefault();
         switchWorkflowStage(e.key);
       }
     });
 
+    this.setupSliderResets();
+
+    // Escape closes an open modal. The overlay handled a click outside but
+    // nothing bound the key, so a keyboard user had no way out of a dialog.
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const overlay = document.getElementById('modal-overlay');
+      if (overlay && overlay.classList.contains('active')) {
+        e.preventDefault();
+        this.modals.hideModal();
+      }
+    });
+
     window.addEventListener('resize', () => {
       this.resizeCanvases();
+      this.markDirty();
     });
     this.resizeCanvases();
   }
@@ -1155,32 +1193,104 @@ class EasyColorApp {
     LUTGenerator.downloadCubeFile(cubeStr, `${title}.cube`);
   }
 
+  /**
+   * Double-click any slider to return it to its default.
+   *
+   * Standard in every grading application, and the UI had it on none of its
+   * forty-odd sliders. Each control's markup value is its default, so this
+   * needs no per-slider table to fall out of step with the HTML.
+   */
+  setupSliderResets() {
+    document.querySelectorAll('input[type="range"]').forEach((slider) => {
+      // The timeline scrubber is a playhead, not a parameter; resetting it to
+      // zero on a stray double-click would jump the clip.
+      if (slider.id === 'scrub-timeline') return;
+
+      const defaultValue = slider.getAttribute('value') ?? slider.value;
+      slider.dataset.defaultValue = defaultValue;
+      slider.title = slider.title
+        ? `${slider.title}\nDouble-click to reset`
+        : 'Double-click to reset';
+
+      slider.addEventListener('dblclick', () => {
+        if (slider.value === defaultValue) return;
+        slider.value = defaultValue;
+        // Dispatch so every existing listener updates exactly as it would for
+        // a drag, rather than duplicating their logic here.
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        slider.dispatchEvent(new Event('change', { bubbles: true }));
+        this.markDirty();
+      });
+    });
+  }
+
+  /**
+   * Force the next frame to redraw.
+   *
+   * Anything that changes the picture but does not go through the node graph
+   * (a viewer toggle, a resize, a new clip) calls this.
+   */
+  markDirty() {
+    this.needsRender = true;
+  }
+
   startRenderLoop() {
-    const loop = () => {
-      // 1. Upload active video source frame
+    // Scopes are expensive: each pass reads the WebGL canvas back to the CPU
+    // with getImageData, which stalls the GPU pipeline. They were running on
+    // every animation frame, including while paused and while hidden. Twelve
+    // times a second is well past what the eye reads off a scope.
+    const SCOPE_INTERVAL_MS = 1000 / 12;
+
+    let lastRevision = -1;
+    let lastScopeTime = 0;
+    this.needsRender = true;
+
+    const scopesVisible = () => {
+      const canvas = this.scopes?.canvas;
+      if (!canvas) return false;
+      // offsetParent is null when the element or an ancestor is display:none.
+      return canvas.offsetParent !== null;
+    };
+
+    const loop = (now) => {
       const source = this.videoManager.getActiveSource();
-      if (source) {
-        this.gpu.uploadVideoFrame(source);
+      // isPlaying is a boolean property on VideoManager, not a method.
+      const playing = this.videoManager.isPlaying === true;
+      const revision = this.nodeGraph.revision;
+
+      // Redraw when the picture could have changed: the clip is running, the
+      // grade moved, or something explicitly asked for a frame. A paused
+      // viewer with an untouched grade now costs nothing, where before it
+      // re-rendered and re-measured the scopes sixty times a second.
+      const shouldRender = playing || revision !== lastRevision || this.needsRender;
+
+      if (shouldRender) {
+        if (source) {
+          this.gpu.uploadVideoFrame(source);
+        }
+
+        const fitRect = this.gpu.computeFittedViewport();
+        this.directGrader.setViewportRect(fitRect);
+        this.powerWindow.setViewportRect(fitRect);
+        this.abCompare.setViewportRect(fitRect);
+
+        this.gpu.render(this.nodeGraph.getCompositeParameters());
+
+        const hudCtx = this.directGrader.hudCtx;
+        const activeNode = this.nodeGraph.getSelectedNode();
+        if (activeNode && activeNode.params.mask && activeNode.params.mask.enabled) {
+          this.powerWindow.renderGizmo(hudCtx);
+        }
+
+        lastRevision = revision;
+        this.needsRender = false;
+
+        // Scopes follow the picture, throttled, and only when on screen.
+        if (now - lastScopeTime >= SCOPE_INTERVAL_MS && scopesVisible()) {
+          this.scopes.render(this.viewerCanvas);
+          lastScopeTime = now;
+        }
       }
-
-      // 2. Compute fitted viewport and render WebGL with accurate aspect ratio
-      const fitRect = this.gpu.computeFittedViewport();
-      this.directGrader.setViewportRect(fitRect);
-      this.powerWindow.setViewportRect(fitRect);
-      this.abCompare.setViewportRect(fitRect);
-
-      const compositeParams = this.nodeGraph.getCompositeParameters();
-      this.gpu.render(compositeParams);
-
-      // 3. Render Power Window Interactive Gizmo on top
-      const hudCtx = this.directGrader.hudCtx;
-      const activeNode = this.nodeGraph.getSelectedNode();
-      if (activeNode && activeNode.params.mask && activeNode.params.mask.enabled) {
-        this.powerWindow.renderGizmo(hudCtx);
-      }
-
-      // 4. Render Scopes
-      this.scopes.render(this.viewerCanvas);
 
       requestAnimationFrame(loop);
     };

@@ -1,7 +1,18 @@
 # EasyColor Studio 🎨⚡
-### In-Browser 4K 10-Bit GPU Color Grading Studio
+### 4K 10-Bit GPU Colour Grading — browser, native desktop, and Premiere
 
-> **The intuitive point-and-click speed of CineDream meets the node-based power of DaVinci Resolve — right in your browser with 32-bit floating-point WebGL2 & WebGPU acceleration.**
+> Point-and-click grading in the browser, plus a native Windows desktop app
+> and a native Premiere Pro plugin that share one colour pipeline.
+
+**Three front ends, one pipeline.** The browser build, the desktop app and the
+Premiere plugin all grade through the same maths, so a look means the same
+thing everywhere:
+
+| | What it is | Where |
+| :--- | :--- | :--- |
+| Browser | WebGL2, drag-and-drop, no install | `index.html`, `js/` |
+| Desktop | Native Rust: winit + wgpu + egui. **Not Electron.** | [`native/`](./native/) |
+| Premiere | Native effect plugin linking the shared core | [`premiere-plugin/`](./premiere-plugin/) |
 
 ---
 
@@ -16,8 +27,11 @@
   - **Shift + Drag**: Shifts White Balance (Temperature & Tint).
   - **Alt + Drag**: Modulates Contrast & Pivot.
 
-### 2. ⚡ 4K H.265 10-Bit 60FPS Drag & Drop Engine
-- **Zero-Banding Precision**: 32-bit floating point and 16-bit half-float texture pipeline (`RGBA32F` / `RGBA16F`).
+### 2. ⚡ 4K H.265 10-Bit Drag & Drop Engine
+- **High-precision pipeline**: render targets are allocated `RGBA16F` where the
+  GPU supports `EXT_color_buffer_float`, and `RGB10_A2` otherwise. If neither is
+  renderable the engine falls back to 8-bit and says so in the console rather
+  than banding silently.
 - **Hardware-Accelerated Playback**: Full support for local MP4, MOV, WebM, HEVC/H.265 10-bit files and high-res stills.
 - **Built-in 4K Cinematic Test Scenes**:
   - *4K Golden Hour Landscape*
@@ -35,7 +49,7 @@
 - **Node Power Bypassing**: Instantly toggle individual node bypasses (`Ctrl+D` / `Cmd+D`) or global grade bypass (`B`).
 - **Signal Flow Wires**: Dynamic bezier curves connecting RGB and Key/Matte pins.
 
-### 5. 📊 Real-Time 60FPS Scopes Engine
+### 5. 📊 Real-Time Scopes Engine
 - **Waveform Monitor**: 0-100 IRE luminance scale.
 - **Vectorscope**: Circular chrominance chart with $75\%$ color targets and calibrated **Skin Tone Reference Line**.
 - **RGB Parade**: Independent Red, Green, and Blue channel distribution for precise white balance.
@@ -53,9 +67,14 @@
   - *Bleach Bypass*
   - *B&W Silver Nitrate Noir*
 
-### 7. 🔌 Adobe Premiere Pro Plugin Architecture
-- Turnkey integration for **Adobe UXP / CEP Panels** and native **C++ / CUDA GPU Filters (`PrGPUFilter`)**.
-- See the complete research and source code bridge in [`premiere-plugin/`](./premiere-plugin/).
+### 7. 🔌 Native Adobe Premiere Pro Plugin
+- A native effect plugin that links the shared colour core, replacing the old
+  CEP panel (which was this browser app running inside Chromium inside
+  Premiere).
+- The pixel-handling half needs no Adobe SDK and is covered by tests you can
+  run today. The SDK glue has not yet been compiled — see
+  [`premiere-plugin/README.md`](./premiere-plugin/README.md), which says exactly
+  what is and is not verified.
 
 ---
 
@@ -83,6 +102,10 @@ http://localhost:8080
 | **B** | Toggle Grade Bypass |
 | **Ctrl + D / Cmd + D** | Bypass Selected Node in Graph |
 | **Delete / Backspace** | Remove Selected Node |
+| **Ctrl/Cmd + Z** | Undo |
+| **Ctrl/Cmd + Shift + Z**, **Ctrl + Y** | Redo |
+| **Escape** | Close the open dialog |
+| **Double-click a slider** | Reset it to its default |
 | **Click + Drag** | CineDream Direct Exposure / Tint Grade |
 | **Shift + Drag** | Direct Temperature / Tint Shift |
 | **Alt + Drag** | Direct Contrast / Pivot Modulation |
@@ -103,7 +126,7 @@ EasyColor/
 ├── js/
 │   ├── app.js                   # Master application coordinator
 │   ├── core/
-│   │   ├── gpu-engine.js        # WebGL2 32-bit floating point shader engine
+│   │   ├── gpu-engine.js        # WebGL2 shader engine (RGBA16F / RGB10_A2 targets)
 │   │   ├── video-manager.js     # 4K 10-bit playback & frame stepper
 │   │   ├── node-graph.js        # Resolve-style DAG node engine
 │   │   ├── direct-grader.js     # CineDream on-viewer point-and-click grader
@@ -115,13 +138,34 @@ EasyColor/
 │   │   └── presets-library.js   # Film stock emulation presets
 │   └── ui/
 │       ├── ab-compare.js        # A/B split-screen wipe comparison
+│       ├── keyboard.js          # Shared keyboard guard for every listener
 │       └── modal-manager.js     # Palette scanner & LUT export modals
-└── premiere-plugin/
-    ├── README.md                # Premiere Pro SDK & CEP/UXP Plugin Research
-    ├── PrGPUFilter_Bridge.cpp   # Native C++ / CUDA GPU filter source
-    ├── manifest.json            # Adobe UXP Panel manifest
-    └── CSXS/manifest.xml        # Adobe CEP Panel manifest
+├── native/                      # Native desktop app (Rust) - see native/README.md
+│   ├── easycolor-core/          # Colour pipeline, 4:2:2, LUTs, shot matching
+│   ├── easycolor-ffi/           # C ABI the Premiere plugin links
+│   ├── easycolor-app/           # winit + wgpu + egui desktop application
+│   └── tools/render_engine.py   # ffmpeg master re-render (1-300 Mbps)
+└── premiere-plugin/             # Native Premiere effect - see its README.md
+    ├── src/easycolor_frame.*    # Pixel marshalling, no SDK, tested
+    ├── src/easycolor_premiere.* # SDK glue (not yet compiled)
+    └── CMakeLists.txt
 ```
+
+---
+
+## 🔬 What is verified
+
+Stated plainly, because "it builds" and "it works" are different claims.
+
+| | Status |
+| :--- | :--- |
+| Native core, FFI, app | 123 Rust tests, 27 C ABI checks, clippy and rustfmt clean |
+| WGSL grade shader | Parses and passes naga validation in the test suite |
+| Premiere pixel marshalling | 19 C++ tests against the real static library |
+| Windows build | Type-checked against `x86_64-pc-windows-msvc`; **not linked or run** |
+| Any actual rendering | **Not verified** — no GPU was available during development |
+| Premiere SDK glue | **Not compiled** — the Adobe SDK was not available |
+| Browser app changes | Syntax-checked; **not run in a browser** |
 
 ---
 

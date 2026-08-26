@@ -4,8 +4,12 @@
  * Layer Mixer, Qualifier Keyers, Power Windows, CST, LUTs, and complete Node Bypass.
  */
 
+import { shouldIgnoreKeyEvent, isPrimaryModifier } from '../ui/keyboard.js';
+
 export class NodeGraph {
   constructor(containerElement, onGraphChange) {
+    // Incremented by touch(); read by the render loop to skip idle frames.
+    this.revision = 0;
     this.container = containerElement;
     this.onGraphChange = onGraphChange || (() => {});
 
@@ -170,6 +174,7 @@ export class NodeGraph {
   }
 
   restoreSnapshot(snapshot) {
+    this.touch();
     if (!snapshot || !snapshot.nodes) return;
     this.nodes = JSON.parse(JSON.stringify(snapshot.nodes));
     this.connections = JSON.parse(JSON.stringify(snapshot.connections || []));
@@ -179,6 +184,7 @@ export class NodeGraph {
   }
 
   addNode(type = 'serial', name = null) {
+    this.touch();
     const nextIdx = this.nodes.length + 1;
     const defaultNames = {
       serial: `Serial Node 0${nextIdx}`,
@@ -222,6 +228,7 @@ export class NodeGraph {
   }
 
   addParallelNode() {
+    this.touch();
     if (!this.selectedNodeId) return;
     const selected = this.getNode(this.selectedNodeId);
     if (!selected) return;
@@ -250,6 +257,7 @@ export class NodeGraph {
   }
 
   addLayerMixerNode() {
+    this.touch();
     const nextIdx = this.nodes.length + 1;
     const mixerNode = {
       id: `node-${Date.now()}`,
@@ -267,6 +275,7 @@ export class NodeGraph {
   }
 
   deleteSelectedNode() {
+    this.touch();
     if (!this.selectedNodeId || this.nodes.length <= 1) return;
     const id = this.selectedNodeId;
     this.nodes = this.nodes.filter(n => n.id !== id);
@@ -277,6 +286,7 @@ export class NodeGraph {
   }
 
   toggleNodeBypass(nodeId = null) {
+    this.touch();
     const targetId = nodeId || this.selectedNodeId;
     const node = this.getNode(targetId);
     if (node) {
@@ -295,6 +305,7 @@ export class NodeGraph {
   }
 
   selectNode(nodeId) {
+    this.touch();
     if (this.getNode(nodeId)) {
       this.selectedNodeId = nodeId;
       this.render();
@@ -303,6 +314,7 @@ export class NodeGraph {
   }
 
   updateNodeParams(nodeId, newParams) {
+    this.touch();
     const node = this.getNode(nodeId);
     if (node) {
       node.params = this.clampParams({ ...node.params, ...newParams });
@@ -311,6 +323,7 @@ export class NodeGraph {
   }
 
   connectNodes(fromId, toId, type = 'rgb') {
+    this.touch();
     if (fromId === toId) return;
     const exists = this.connections.some(c => c.from === fromId && c.to === toId);
     if (!exists) {
@@ -321,6 +334,7 @@ export class NodeGraph {
   }
 
   disconnect(fromId, toId) {
+    this.touch();
     this.connections = this.connections.filter(c => !(c.from === fromId && c.to === toId));
     this.render();
     this.notifyChange();
@@ -415,7 +429,20 @@ export class NodeGraph {
     return composite;
   }
 
+  /**
+   * Bumped whenever anything that affects the picture changes.
+   *
+   * The render loop compares this against the revision it last drew, so a
+   * paused viewer with an untouched grade costs nothing. Comparing the
+   * composite parameters directly would mean serialising them 60 times a
+   * second, which is the cost we are trying to avoid.
+   */
+  touch() {
+    this.revision = (this.revision || 0) + 1;
+  }
+
   notifyChange() {
+    this.touch();
     this.onGraphChange({
       nodes: this.nodes,
       selectedNode: this.getSelectedNode(),
@@ -606,11 +633,12 @@ export class NodeGraph {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-      if (e.key === 'd' && (e.ctrlKey || e.metaKey)) {
+      // allowModifiers: Ctrl/Cmd+D is a deliberate combination.
+      if (shouldIgnoreKeyEvent(e, { allowModifiers: true })) return;
+      if ((e.key === 'd' || e.key === 'D') && isPrimaryModifier(e)) {
         e.preventDefault();
         this.toggleNodeBypass();
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && !isPrimaryModifier(e) && !e.altKey) {
         if (this.selectedNodeId) {
           this.deleteSelectedNode();
         }

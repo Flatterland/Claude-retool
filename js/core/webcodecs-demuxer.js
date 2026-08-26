@@ -13,8 +13,14 @@ export class WebCodecsDemuxer {
     this.decoder = null;
     this.videoTrack = null;
     this.samples = [];
-    this.decodedFrames = new Map(); // timestamp (ms) -> ImageBitmap or VideoFrame
+    // Bounded LRU of decoded frames. This used to be an unbounded Map holding
+    // an ImageBitmap for every frame ever decoded: a 30-second 4K clip would
+    // accumulate roughly 1800 full-resolution bitmaps and exhaust GPU memory.
+    // ImageBitmaps must be closed explicitly, so eviction calls close().
+    this.decodedFrames = new Map(); // timestamp (ms) -> ImageBitmap
+    this.maxCachedFrames = options.maxCachedFrames || 90;
     this.frameTimestamps = [];
+    this.timestampsSorted = true;
     this.isDecoding = false;
     this.duration = 0;
     this.fps = 60;
@@ -64,7 +70,10 @@ export class WebCodecsDemuxer {
 
         try {
           await this.initDecoder(track);
-          this.mp4boxfile.setExtractionOptions(track.id, null, { nbSamples: 10000 });
+          // Extract in small batches. Asking for 10000 samples at once meant
+          // the decoder was handed the whole clip before a single frame was
+          // displayed.
+          this.mp4boxfile.setExtractionOptions(track.id, null, { nbSamples: 60 });
           this.mp4boxfile.start();
 
           this.onReady({
@@ -136,7 +145,10 @@ export class WebCodecsDemuxer {
           const ts = Math.round(videoFrame.timestamp / 1000); // ms
           this.decodedFrames.set(ts, bitmap);
           this.frameTimestamps.push(ts);
-          this.frameTimestamps.sort((a, b) => a - b);
+          // Sorting on every decoded frame made this O(n^2 log n) across a
+          // clip. Mark it dirty instead and sort once, lazily, on lookup.
+          this.timestampsSorted = false;
+          this.evictOldestFrames();
 
           if (!this.currentFrame) {
             this.currentFrame = bitmap;
@@ -192,20 +204,52 @@ export class WebCodecsDemuxer {
     }
   }
 
+  /**
+   * Drop the oldest cached frames once the cache is over its limit, closing
+   * each bitmap so its GPU memory is actually released.
+   */
+  evictOldestFrames() {
+    while (this.decodedFrames.size > this.maxCachedFrames) {
+      // Map preserves insertion order, so the first key is the oldest.
+      const oldest = this.decodedFrames.keys().next();
+      if (oldest.done) break;
+      const bitmap = this.decodedFrames.get(oldest.value);
+      if (bitmap && bitmap !== this.currentFrame && typeof bitmap.close === 'function') {
+        bitmap.close();
+      }
+      this.decodedFrames.delete(oldest.value);
+      const idx = this.frameTimestamps.indexOf(oldest.value);
+      if (idx !== -1) this.frameTimestamps.splice(idx, 1);
+    }
+  }
+
   getFrameAtTime(timeInSeconds) {
     const targetMs = Math.round(timeInSeconds * 1000);
     if (this.decodedFrames.size === 0) return this.currentFrame;
 
-    // Find closest timestamp
-    let closestTs = this.frameTimestamps[0];
-    let minDiff = Math.abs(targetMs - closestTs);
+    if (!this.timestampsSorted) {
+      this.frameTimestamps.sort((a, b) => a - b);
+      this.timestampsSorted = true;
+    }
 
-    for (let i = 1; i < this.frameTimestamps.length; i++) {
-      const ts = this.frameTimestamps[i];
-      const diff = Math.abs(targetMs - ts);
-      if (diff < minDiff) {
-        minDiff = diff;
-        closestTs = ts;
+    // Binary search rather than a linear scan of every timestamp on every
+    // lookup, which ran once per rendered frame.
+    let lo = 0;
+    let hi = this.frameTimestamps.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.frameTimestamps[mid] < targetMs) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    let closestTs = this.frameTimestamps[lo];
+    // The neighbour below may be nearer than the one we landed on.
+    if (lo > 0) {
+      const prev = this.frameTimestamps[lo - 1];
+      if (Math.abs(targetMs - prev) < Math.abs(targetMs - closestTs)) {
+        closestTs = prev;
       }
     }
 
@@ -223,8 +267,14 @@ export class WebCodecsDemuxer {
     this.decoder = null;
     this.mp4boxfile = null;
     this.samples = [];
+    // Close every bitmap before dropping the map, or their GPU memory leaks
+    // for the lifetime of the tab.
+    for (const bitmap of this.decodedFrames.values()) {
+      if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+    }
     this.decodedFrames.clear();
     this.frameTimestamps = [];
+    this.timestampsSorted = true;
     this.currentFrame = null;
   }
 }

@@ -3,6 +3,8 @@
  * Exact continuous color sampling, simultaneous 2D Hue + Sat editing, Shift/Ctrl modifier locking.
  */
 
+import { shouldIgnoreKeyEvent } from '../ui/keyboard.js';
+
 export class DirectGrader {
   constructor(canvas, gpuEngine, onGradeChange) {
     this.canvas = canvas;
@@ -98,7 +100,7 @@ export class DirectGrader {
     window.addEventListener('keydown', (e) => {
       this.updateModifiersFromEvent(e);
 
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (shouldIgnoreKeyEvent(e)) return;
 
       if (e.shiftKey && (e.key === 'E' || e.key === 'e')) {
         e.preventDefault();

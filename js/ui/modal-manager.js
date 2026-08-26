@@ -1,54 +1,53 @@
 /**
- * EasyColor - UI Modal Manager
- * Handles Reference Palette Scanner, 3D LUT Exporter, Shortcuts, and Plugin Info dialogs.
+ * EasyColor - Modal Dialogs Manager
  */
 
 export class ModalManager {
   constructor(options = {}) {
+    this.overlay = document.getElementById('modal-overlay');
     this.onExportLUT = options.onExportLUT || (() => {});
     this.onApplyAutoMatch = options.onApplyAutoMatch || (() => {});
-    this.modalOverlay = document.getElementById('modal-overlay');
   }
 
   showModal(modalId) {
-    if (!this.modalOverlay) return;
-    this.modalOverlay.style.display = 'flex';
-    document.querySelectorAll('.modal-dialog').forEach(m => m.style.display = 'none');
+    if (!this.overlay) return;
+    this.overlay.classList.add('active');
+    document.querySelectorAll('.modal-dialog').forEach(m => m.classList.remove('active'));
     const target = document.getElementById(modalId);
-    if (target) {
-      target.style.display = 'block';
-    }
+    if (target) target.classList.add('active');
   }
 
   hideModal() {
-    if (this.modalOverlay) {
-      this.modalOverlay.style.display = 'none';
-      document.querySelectorAll('.modal-dialog').forEach(m => m.style.display = 'none');
-    }
+    if (!this.overlay) return;
+    this.overlay.classList.remove('active');
+    document.querySelectorAll('.modal-dialog').forEach(m => m.classList.remove('active'));
   }
 
-  // Populate Palette Scanner Modal
-  updatePaletteModal(palette, stats, previewImgSrc) {
-    const previewEl = document.getElementById('palette-ref-preview');
-    const swatchesEl = document.getElementById('palette-swatches-grid');
-    if (previewEl && previewImgSrc) {
-      previewEl.src = previewImgSrc;
-    }
+  updatePaletteModal(palette, stats) {
+    const grid = document.getElementById('palette-swatches-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
 
-    if (swatchesEl) {
-      swatchesEl.innerHTML = '';
-      for (const color of palette) {
-        const swatch = document.createElement('div');
-        swatch.className = 'palette-swatch-card';
-        swatch.innerHTML = `
-          <div class="swatch-color" style="background-color: ${color.hex}"></div>
-          <div class="swatch-info">
-            <span class="swatch-hex">${color.hex.toUpperCase()}</span>
-            <span class="swatch-pct">${color.percentage}%</span>
-          </div>
-        `;
-        swatchesEl.appendChild(swatch);
-      }
-    }
+    palette.forEach((swatch) => {
+      const card = document.createElement('div');
+      card.className = 'palette-swatch-card';
+
+      const colorBox = document.createElement('div');
+      colorBox.className = 'palette-swatch-color';
+      colorBox.style.backgroundColor = swatch.hex;
+
+      const label = document.createElement('span');
+      label.className = 'palette-swatch-label';
+      label.textContent = swatch.hex.toUpperCase();
+
+      const pct = document.createElement('span');
+      pct.className = 'palette-swatch-pct';
+      pct.textContent = `${Math.round(swatch.weight * 100)}%`;
+
+      card.appendChild(colorBox);
+      card.appendChild(label);
+      card.appendChild(pct);
+      grid.appendChild(card);
+    });
   }
 }

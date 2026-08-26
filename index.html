@@ -30,7 +30,7 @@
     </div>
 
     <div class="header-center-tools">
-      <button class="btn" id="btn-open-video" title="Open Video File (MP4, MOV, WebM, H.265 10-Bit 4:2:2, ProRes, Stills)">
+      <button class="btn" id="btn-open-video" title="Open Video File (MP4, MOV, WebM, H.265 10-Bit, ProRes, Stills)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
         Import Media
       </button>
@@ -410,6 +410,35 @@
 
   <!-- Modal Dialogs Container -->
   <div class="modal-overlay" id="modal-overlay">
+
+    <!-- 4:2:2 Codec Guidance & Options Dialog -->
+    <div class="modal-dialog" id="modal-codec-helper">
+      <div class="modal-header">
+        <span class="modal-title">📹 4:2:2 10-Bit Camera Codec Guidance</span>
+        <button class="btn modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; flex-direction: column; gap: 12px; font-size: 12px; color: var(--text-muted); line-height: 1.5;">
+          <p>
+            Your file is encoded in <strong>H.265 Main 4:2:2 10-Bit</strong> (Sony XAVC S-I / Canon All-Intra). Most web browsers and PC/Mac GPUs lack hardware silicon decoders for 4:2:2 HEVC in browser environments.
+          </p>
+          <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); border-radius: 6px; padding: 12px;">
+            <strong style="color: var(--accent-primary); display: block; margin-bottom: 6px;">Option 1: Grade on a Frame Still (Recommended - 0 Latency)</strong>
+            <span>Export a still frame (PNG or TIFF) from your camera clip in Premiere/Resolve and drop it here. You'll get 100% full 10-bit color accuracy, and your exported <strong>.CUBE LUT</strong> will apply identically to your full video timeline!</span>
+          </div>
+          <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); border-radius: 6px; padding: 12px;">
+            <strong style="color: var(--accent-primary); display: block; margin-bottom: 6px;">Option 2: 1-Line Fast Conversion to 10-Bit 4:2:0</strong>
+            <span style="display: block; margin-bottom: 6px;">Run this command in your terminal to create a 100% browser-compatible 10-bit master:</span>
+            <code style="background: #000; color: #38bdf8; padding: 6px 8px; border-radius: 4px; display: block; font-family: monospace; font-size: 11px; user-select: all;">
+              ffmpeg -i input.mp4 -c:v libx265 -pix_fmt yuv420p10le -crf 14 output_10bit.mp4
+            </code>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn primary modal-close-btn">Got It</button>
+      </div>
+    </div>
 
     <!-- UVC Camera Selection Modal -->
     <div class="modal-dialog" id="modal-camera">

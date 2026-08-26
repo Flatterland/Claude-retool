@@ -30,7 +30,7 @@
     </div>
 
     <div class="header-center-tools">
-      <button class="btn" id="btn-open-video" title="Open Video File (MP4, MOV, WebM, H.265, ProRes, Stills)">
+      <button class="btn" id="btn-open-video" title="Open Video File (MP4, MOV, WebM, H.265 10-Bit 4:2:2, ProRes, Stills)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
         Import Media
       </button>
@@ -500,6 +500,8 @@
 
   </div>
 
+  <!-- MP4Box Demuxer library for H.265 4:2:2 10-bit WebCodecs playback -->
+  <script src="js/lib/mp4box.all.min.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

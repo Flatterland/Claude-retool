@@ -1,8 +1,13 @@
 /**
- * EasyColor - Video Decoder, Playback & Real-time UVC Webcam / Capture Card Manager
- * Supports 4K 60FPS H.265/HEVC, UVC live camera streaming, 10-bit hardware decode,
- * high-res stills, drag-and-drop, and multi-format error fallbacks.
+ * EasyColor - Multi-Engine Video & Stream Decoder
+ * Features dual-pipeline decoding:
+ * 1. Hardware HTML5 <video> with 10-bit GPU acceleration.
+ * 2. WebCodecs API + MP4Box Demuxer for 4:2:2 10-bit H.265/HEVC files that browsers reject natively.
+ * 3. Real-time UVC live webcam / HDMI capture card stream.
+ * 4. High-resolution uncompressed image bitmap decoder.
  */
+
+import { WebCodecsDemuxer } from './webcodecs-demuxer.js';
 
 export class VideoManager {
   constructor(options = {}) {
@@ -19,15 +24,36 @@ export class VideoManager {
     this.video.loop = true;
     this.video.preload = 'auto';
 
+    this.webcodecs = new WebCodecsDemuxer({
+      onReady: (meta) => {
+        this.mediaType = 'webcodecs';
+        this.duration = meta.duration;
+        this.fps = meta.fps || 60;
+        this.onLoaded({
+          type: 'webcodecs',
+          width: meta.width,
+          height: meta.height,
+          aspectRatio: meta.width / Math.max(1, meta.height),
+          duration: this.duration,
+          fps: this.fps,
+          codec: meta.codec
+        });
+      },
+      onError: (err) => {
+        console.warn('WebCodecs Demuxer Error:', err);
+      }
+    });
+
     this.liveStream = null;
     this.currentCameraId = null;
     this.currentBlobUrl = null;
+    this.activeFile = null;
 
     this.isPlaying = false;
     this.fps = 60;
     this.duration = 0;
     this.currentTime = 0;
-    this.mediaType = 'synthetic'; // 'video' | 'live-camera' | 'image' | 'synthetic'
+    this.mediaType = 'synthetic'; // 'video' | 'webcodecs' | 'live-camera' | 'image' | 'synthetic'
     this.currentImage = null;
 
     this.syntheticCanvas = document.createElement('canvas');
@@ -65,15 +91,23 @@ export class VideoManager {
       this.isPlaying = false;
     });
 
-    // Error handling for unsupported codecs (e.g. ProRes 422 MOV or 10-bit 4:2:2 HEVC)
-    this.video.addEventListener('error', (e) => {
+    // Codec fallback: If native <video> fails on 4:2:2 10-bit H.265, trigger WebCodecs Demuxer!
+    this.video.addEventListener('error', async () => {
       const err = this.video.error;
-      console.warn('HTML5 Video Decoder Error:', err);
-      let msg = 'Could not decode video file.';
-      if (err && err.code === 4) {
-        msg = 'This video format (e.g. 10-bit 4:2:2 or Apple ProRes) requires hardware decoder support that your browser OS lacks. Try exporting as 10-bit 4:2:0 H.265 / H.264, or importing image frame stills (PNG/TIFF/JPEG).';
+      console.warn('Native video error (likely 4:2:2 HEVC profile). Engaging WebCodecs pipeline...', err);
+
+      if (this.activeFile && WebCodecsDemuxer.isSupported()) {
+        try {
+          await this.webcodecs.loadFile(this.activeFile);
+          this.mediaType = 'webcodecs';
+          this.play();
+          return;
+        } catch (wcErr) {
+          console.error('WebCodecs fallback also failed:', wcErr);
+        }
       }
-      alert(msg);
+
+      alert('This 4:2:2 H.265 video file uses a profile unsupported by your browser. For real-time grading, export as 10-bit 4:2:0 H.265/H.264 or drop in PNG/TIFF frames.');
     });
 
     if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
@@ -166,6 +200,8 @@ export class VideoManager {
 
   loadVideoFile(file) {
     this.stopLiveCamera();
+    this.activeFile = file;
+
     if (this.currentBlobUrl) {
       URL.revokeObjectURL(this.currentBlobUrl);
     }
@@ -175,16 +211,15 @@ export class VideoManager {
     this.video.load();
     this.video.play().then(() => {
       this.isPlaying = true;
-    }).catch((err) => {
-      console.warn('Playback autoplay notice:', err);
+    }).catch(() => {
       this.isPlaying = false;
     });
   }
 
   async loadImageFile(file) {
     this.stopLiveCamera();
+    this.activeFile = file;
     try {
-      // Use createImageBitmap with unmolested color space for maximum 10-bit / HDR fidelity
       const bitmap = await createImageBitmap(file, {
         colorSpaceConversion: 'none',
         premultiplyAlpha: 'none'
@@ -203,7 +238,6 @@ export class VideoManager {
         fps: 0
       });
     } catch (err) {
-      // Fallback Image element
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.crossOrigin = 'anonymous';
@@ -249,7 +283,7 @@ export class VideoManager {
       this.video.play().then(() => {
         this.isPlaying = true;
       });
-    } else if (this.mediaType === 'synthetic') {
+    } else if (this.mediaType === 'webcodecs' || this.mediaType === 'synthetic') {
       this.isPlaying = true;
     }
   }
@@ -274,7 +308,7 @@ export class VideoManager {
     timeInSeconds = Math.max(0, Math.min(this.duration || 15, timeInSeconds));
     if (this.mediaType === 'video') {
       this.video.currentTime = timeInSeconds;
-    } else if (this.mediaType === 'synthetic') {
+    } else if (this.mediaType === 'webcodecs' || this.mediaType === 'synthetic') {
       this.syntheticTime = timeInSeconds;
     }
     this.currentTime = timeInSeconds;
@@ -557,6 +591,13 @@ export class VideoManager {
   getActiveSource() {
     if (this.mediaType === 'video' || this.mediaType === 'live-camera') {
       return this.video;
+    } else if (this.mediaType === 'webcodecs') {
+      if (this.isPlaying) {
+        this.currentTime += 0.016;
+        if (this.currentTime > this.duration) this.currentTime = 0;
+        this.onTimeUpdate(this.currentTime, this.duration);
+      }
+      return this.webcodecs.getFrameAtTime(this.currentTime) || this.syntheticCanvas;
     } else if (this.mediaType === 'image') {
       return this.currentImage;
     } else {

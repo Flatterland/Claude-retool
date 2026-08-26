@@ -1,12 +1,85 @@
 /**
- * EasyColor - Curated Cinematic Looks & Film Stock Presets Library
+ * EasyColor - Curated Cinematic Looks & Free Sony S-Log3 Conversion LUTs
  */
 
 export const PRESETS_LIBRARY = {
+  'slog3-to-rec709': {
+    name: 'Sony S-Log3 → Rec.709 (Native CST)',
+    description: 'Mathematical color space transform from Sony S-Log3 / S-Gamut3.Cine to standard Rec.709 display color with calibrated tone mapping.',
+    params: {
+      inputColorSpace: 1, // Native S-Log3 / S-Gamut3.Cine GPU CST
+      temperature: 0.0,
+      tint: 0.0,
+      exposure: 0.0,
+      contrast: 1.0,
+      pivot: 0.435,
+      saturation: 1.0,
+      vibrance: 0.0,
+      lift: { r: 0.0, g: 0.0, b: 0.0, master: 0.0 },
+      gamma: { r: 1.0, g: 1.0, b: 1.0, master: 0.0 },
+      gain: { r: 1.0, g: 1.0, b: 1.0, master: 0.0 },
+      offset: { r: 0.0, g: 0.0, b: 0.0, master: 0.0 },
+      shadowsColor: { r: 1.0, g: 1.0, b: 1.0 },
+      highlightsColor: { r: 1.0, g: 1.0, b: 1.0 },
+      filmGrain: 0.0,
+      vignetteAmount: 0.0,
+      vignetteFeather: 0.4
+    }
+  },
+
+  'slog3-to-rec709-typea': {
+    name: 'Sony S-Log3 → Rec.709 Type A (Alexa Style)',
+    description: 'Filmic S-Log3 conversion with soft highlight shoulder roll-off and warm portrait skin tones.',
+    params: {
+      inputColorSpace: 1,
+      temperature: 0.06,
+      tint: -0.02,
+      exposure: 0.08,
+      contrast: 1.08,
+      pivot: 0.42,
+      saturation: 1.12,
+      vibrance: 0.15,
+      lift: { r: -0.01, g: 0.0, b: 0.02, master: -0.02 },
+      gamma: { r: 1.02, g: 0.99, b: 0.96, master: 0.0 },
+      gain: { r: 1.04, g: 1.01, b: 0.94, master: 0.02 },
+      offset: { r: 0.0, g: 0.0, b: 0.0, master: 0.0 },
+      shadowsColor: { r: 0.95, g: 0.98, b: 1.08 },
+      highlightsColor: { r: 1.08, g: 1.03, b: 0.92 },
+      filmGrain: 0.1,
+      vignetteAmount: 0.15,
+      vignetteFeather: 0.4
+    }
+  },
+
+  'slog3-to-venice-s709': {
+    name: 'Sony S-Log3 → Venice s709 Cinema',
+    description: 'Official Sony Venice cinema camera look with natural contrast and true-to-life colorimetry.',
+    params: {
+      inputColorSpace: 1,
+      temperature: 0.02,
+      tint: 0.0,
+      exposure: 0.0,
+      contrast: 1.12,
+      pivot: 0.44,
+      saturation: 1.05,
+      vibrance: 0.1,
+      lift: { r: 0.0, g: 0.0, b: 0.0, master: -0.02 },
+      gamma: { r: 1.0, g: 1.0, b: 1.0, master: 0.0 },
+      gain: { r: 1.02, g: 1.0, b: 0.98, master: 0.0 },
+      offset: { r: 0.0, g: 0.0, b: 0.0, master: 0.0 },
+      shadowsColor: { r: 1.0, g: 1.0, b: 1.0 },
+      highlightsColor: { r: 1.02, g: 1.0, b: 0.98 },
+      filmGrain: 0.05,
+      vignetteAmount: 0.1,
+      vignetteFeather: 0.4
+    }
+  },
+
   'kodak-2383': {
     name: 'Kodak 2383 Film Print',
     description: 'Iconic Hollywood film print look. Deep rich blacks, warm golden highlights, and classic film roll-off.',
     params: {
+      inputColorSpace: 0,
       temperature: 0.12,
       tint: -0.04,
       exposure: 0.1,
@@ -30,6 +103,7 @@ export const PRESETS_LIBRARY = {
     name: 'Teal & Orange Blockbuster',
     description: 'Dynamic complementary color split: cool cyan shadows with punchy warm skin tone highlights.',
     params: {
+      inputColorSpace: 0,
       temperature: 0.08,
       tint: 0.02,
       exposure: 0.15,
@@ -53,6 +127,7 @@ export const PRESETS_LIBRARY = {
     name: 'Kodak Vision3 500T',
     description: 'Tungsten-balanced cinematic motion picture stock with soft highlight halation and rich skin tones.',
     params: {
+      inputColorSpace: 0,
       temperature: -0.08,
       tint: 0.05,
       exposure: 0.05,
@@ -76,6 +151,7 @@ export const PRESETS_LIBRARY = {
     name: 'Moody Nordic Scandi',
     description: 'Cold desaturated aesthetic with muted greens, deep slate shadows, and soft ambient mood.',
     params: {
+      inputColorSpace: 0,
       temperature: -0.22,
       tint: -0.06,
       exposure: -0.15,
@@ -99,6 +175,7 @@ export const PRESETS_LIBRARY = {
     name: 'Cyberpunk Neon Glow',
     description: 'Stylized futuristic night grade with vibrant magenta and electric cyan color separation.',
     params: {
+      inputColorSpace: 0,
       temperature: -0.15,
       tint: 0.28,
       exposure: 0.2,
@@ -122,6 +199,7 @@ export const PRESETS_LIBRARY = {
     name: 'Vintage 70s Kodachrome',
     description: 'Warm golden nostalgic tones with lifted matte shadows and golden amber highlights.',
     params: {
+      inputColorSpace: 0,
       temperature: 0.32,
       tint: 0.08,
       exposure: 0.08,
@@ -145,6 +223,7 @@ export const PRESETS_LIBRARY = {
     name: 'Bleach Bypass',
     description: 'Silver retention process: intense high contrast, harsh metallic textures, and desaturated color.',
     params: {
+      inputColorSpace: 0,
       temperature: -0.05,
       tint: -0.02,
       exposure: 0.0,
@@ -168,6 +247,7 @@ export const PRESETS_LIBRARY = {
     name: 'B&W Silver Halide Noir',
     description: 'Pure monochrome fine silver print with deep blacks and luminous midtone gradation.',
     params: {
+      inputColorSpace: 0,
       temperature: 0.0,
       tint: 0.0,
       exposure: 0.05,

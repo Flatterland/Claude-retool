@@ -1,6 +1,6 @@
 /**
  * EasyColor - DaVinci Resolve Style Node Graph Engine
- * Visual DAG node editor supporting Serial, Parallel, Layer Mixer, Qualifier Keyers, Power Windows, and LUTs.
+ * Visual DAG node editor supporting Serial, Parallel, Layer Mixer, Qualifier Keyers, Power Windows, CST, and LUTs.
  */
 
 export class NodeGraph {
@@ -22,6 +22,7 @@ export class NodeGraph {
 
   getDefaultNodeParams() {
     return {
+      inputColorSpace: 0, // 0: Rec.709, 1: Sony S-Log3/S-Gamut3.Cine, 2: ARRI Log-C3
       temperature: 0.0,
       tint: 0.0,
       exposure: 0.0,
@@ -61,7 +62,7 @@ export class NodeGraph {
       },
       mask: {
         enabled: false,
-        type: 1, // 1: Ellipse, 2: Linear, 3: Vignette
+        type: 1,
         x: 0.5,
         y: 0.5,
         rx: 0.3,
@@ -77,7 +78,7 @@ export class NodeGraph {
     this.nodes = [
       {
         id: 'node-1',
-        name: 'Primary Balance',
+        name: 'Input CST / Primaries',
         type: 'serial',
         x: 120,
         y: 80,
@@ -145,7 +146,6 @@ export class NodeGraph {
 
     this.nodes.push(newNode);
 
-    // Automatically wire serial nodes
     if (lastNode && (type === 'serial' || type === 'qualifier_keyer' || type === 'power_window' || type === 'lut')) {
       this.connections.push({ from: lastNode.id, to: newNode.id, type: 'rgb' });
     }
@@ -174,7 +174,6 @@ export class NodeGraph {
 
     this.nodes.push(parallelNode);
 
-    // Find incoming connection of selected node
     const incoming = this.connections.find(c => c.to === selected.id);
     if (incoming) {
       this.connections.push({ from: incoming.from, to: parallelNode.id, type: 'rgb' });
@@ -238,18 +237,17 @@ export class NodeGraph {
     }
   }
 
-  // Composite active grading parameter state across active nodes
   getCompositeParameters() {
     const activeNodes = this.nodes.filter(n => n.enabled);
     if (activeNodes.length === 0) {
       return this.getDefaultNodeParams();
     }
 
-    // Accumulate grading operations sequentially
     const composite = this.getDefaultNodeParams();
 
     for (const node of activeNodes) {
       const p = node.params;
+      composite.inputColorSpace = Math.max(composite.inputColorSpace, p.inputColorSpace || 0);
       composite.temperature += p.temperature || 0;
       composite.tint += p.tint || 0;
       composite.exposure += p.exposure || 0;
@@ -258,7 +256,6 @@ export class NodeGraph {
       composite.vibrance += p.vibrance || 0;
       composite.hueRotate += p.hueRotate || 0;
 
-      // Lift, Gamma, Gain
       composite.lift.r += p.lift?.r || 0;
       composite.lift.g += p.lift?.g || 0;
       composite.lift.b += p.lift?.b || 0;
@@ -279,7 +276,6 @@ export class NodeGraph {
       composite.offset.b += p.offset?.b || 0;
       composite.offset.master += p.offset?.master || 0;
 
-      // Tonal Zones
       composite.shadows.r += p.shadows?.r || 0;
       composite.shadows.g += p.shadows?.g || 0;
       composite.shadows.b += p.shadows?.b || 0;
@@ -290,11 +286,9 @@ export class NodeGraph {
       composite.highlights.g += p.highlights?.g || 0;
       composite.highlights.b += p.highlights?.b || 0;
 
-      // Film effects
       composite.filmGrain = Math.max(composite.filmGrain, p.filmGrain || 0);
       composite.vignetteAmount = Math.max(composite.vignetteAmount, p.vignetteAmount || 0);
 
-      // Qualifiers & Masks (from active node)
       if (p.qualifier?.enabled) {
         composite.qualifier = { ...p.qualifier };
       }
@@ -330,7 +324,6 @@ export class NodeGraph {
     svg.style.height = '100%';
     svg.style.pointerEvents = 'none';
 
-    // Draw connection wires
     for (const conn of this.connections) {
       const fromNode = this.getNode(conn.from);
       const toNode = this.getNode(conn.to);
@@ -353,7 +346,6 @@ export class NodeGraph {
     }
     this.container.appendChild(svg);
 
-    // Render node blocks
     for (let i = 0; i < this.nodes.length; i++) {
       const node = this.nodes[i];
       const isSelected = node.id === this.selectedNodeId;
@@ -382,7 +374,6 @@ export class NodeGraph {
         <div class="node-pin pin-output-rgb" title="RGB Output"></div>
       `;
 
-      // Event listeners for node
       el.addEventListener('mousedown', (e) => {
         if (e.target.closest('.node-power-btn')) {
           e.stopPropagation();
@@ -419,7 +410,6 @@ export class NodeGraph {
       }
     });
 
-    // Keyboard shortcuts: Ctrl+D for Bypass, Delete/Backspace to remove
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
       if (e.key === 'd' && (e.ctrlKey || e.metaKey)) {

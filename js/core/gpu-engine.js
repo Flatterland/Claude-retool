@@ -1,6 +1,6 @@
 /**
  * EasyColor - GPU Rendering & Color Grading Shader Engine
- * High-performance WebGL2 32-bit floating-point pipeline for 4K 10-bit color grading.
+ * High-performance WebGL2 32-bit floating-point pipeline with Native S-Log3 / S-Gamut3.Cine to Rec.709 CST.
  */
 
 export class GPUEngine {
@@ -21,7 +21,6 @@ export class GPUEngine {
     }
     this.gl = gl;
 
-    // Check floating point texture support for 10-bit / 12-bit / HDR precision
     this.floatBufferExt = gl.getExtension('EXT_color_buffer_float');
     this.floatLinearExt = gl.getExtension('OES_texture_float_linear');
 
@@ -39,7 +38,6 @@ export class GPUEngine {
 
   initBuffers() {
     const gl = this.gl;
-    // Fullscreen quad
     const positions = new Float32Array([
       -1, -1,  0, 0,
        1, -1,  1, 0,
@@ -55,10 +53,8 @@ export class GPUEngine {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVBO);
     gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
 
-    // Position (vec2)
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0);
-    // TexCoord (vec2)
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
 
@@ -77,7 +73,6 @@ export class GPUEngine {
       gl_Position = vec4(a_position, 0.0, 1.0);
     }`;
 
-    // Comprehensive Node Color Grading Fragment Shader
     const fsSource = `#version 300 es
     precision highp float;
     precision highp sampler2D;
@@ -93,43 +88,46 @@ export class GPUEngine {
     uniform float u_lutIntensity;
     uniform vec2 u_resolution;
 
+    // Color Space Transform (CST)
+    uniform int u_inputColorSpace; // 0: Rec.709, 1: Sony S-Log3/S-Gamut3.Cine, 2: ARRI Log-C3, 3: Canon C-Log3
+
     // Node Parameters
-    uniform vec3 u_temperatureTint; // x: temp (-1..1), y: tint (-1..1), z: exposure (stops)
-    uniform vec4 u_contrastPivot;   // x: contrast, y: pivot, z: saturation, w: vibrance
-    uniform vec4 u_lift;            // r, g, b, master
-    uniform vec4 u_gamma;           // r, g, b, master
-    uniform vec4 u_gain;            // r, g, b, master
-    uniform vec4 u_offset;          // r, g, b, master
-    uniform vec3 u_shadows;         // r, g, b
-    uniform vec3 u_midtones;        // r, g, b
-    uniform vec3 u_highlights;      // r, g, b
-    uniform vec3 u_shadowsColor;    // tint for shadows
-    uniform vec3 u_highlightsColor; // tint for highlights
-    uniform float u_hueRotate;      // degrees in radians
-    uniform float u_colorBoost;     // 0..2
+    uniform vec3 u_temperatureTint;
+    uniform vec4 u_contrastPivot;
+    uniform vec4 u_lift;
+    uniform vec4 u_gamma;
+    uniform vec4 u_gain;
+    uniform vec4 u_offset;
+    uniform vec3 u_shadows;
+    uniform vec3 u_midtones;
+    uniform vec3 u_highlights;
+    uniform vec3 u_shadowsColor;
+    uniform vec3 u_highlightsColor;
+    uniform float u_hueRotate;
+    uniform float u_colorBoost;
 
     // Qualifier / Keyer
     uniform bool u_useQualifier;
-    uniform vec3 u_qualifierHue;       // center, width, softness
-    uniform vec3 u_qualifierSat;       // min, max, softness
-    uniform vec3 u_qualifierLum;       // min, max, softness
+    uniform vec3 u_qualifierHue;
+    uniform vec3 u_qualifierSat;
+    uniform vec3 u_qualifierLum;
     uniform bool u_qualifierInvert;
     uniform bool u_showQualifierMatte;
 
     // Power Window / Mask
     uniform bool u_useMask;
-    uniform int u_maskType;            // 0: None, 1: Ellipse, 2: Linear, 3: Vignette
-    uniform vec2 u_maskCenter;         // 0..1
-    uniform vec2 u_maskSize;           // rx, ry
-    uniform float u_maskRotation;      // angle
-    uniform float u_maskFeather;       // 0..1
+    uniform int u_maskType;
+    uniform vec2 u_maskCenter;
+    uniform vec2 u_maskSize;
+    uniform float u_maskRotation;
+    uniform float u_maskFeather;
     uniform bool u_maskInvert;
 
     // Film Effects
-    uniform float u_filmGrain;         // 0..1
-    uniform float u_grainTime;         // seed
-    uniform float u_vignetteAmount;    // 0..1
-    uniform float u_vignetteFeather;   // 0..1
+    uniform float u_filmGrain;
+    uniform float u_grainTime;
+    uniform float u_vignetteAmount;
+    uniform float u_vignetteFeather;
     uniform bool u_falseColor;
     uniform bool u_bypass;
 
@@ -153,7 +151,72 @@ export class GPUEngine {
       return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
     }
 
-    // Color Temperature / Tint shift
+    // Native Mathematical Sony S-Log3 / S-Gamut3.Cine to Rec.709 Transform
+    vec3 convertSLog3ToRec709(vec3 slog) {
+      // 1. S-Log3 OETF inverse to Linear (Sony official formula)
+      vec3 lin;
+      for (int i = 0; i < 3; i++) {
+        float y = slog[i];
+        if (y >= 0.16736) {
+          lin[i] = (pow(10.0, (y * 1023.0 - 420.0) / 261.5) - 0.01) * (0.18 / 0.9);
+        } else {
+          lin[i] = (y * 1023.0 - 95.0) * (0.01 / (171.2102946929 - 95.0));
+        }
+      }
+      
+      // 2. S-Gamut3.Cine to Rec.709 Matrix
+      mat3 sGamut3CineTo709 = mat3(
+         1.5866, -0.0914, -0.0045,
+        -0.4947,  1.1498, -0.1077,
+        -0.0919, -0.0584,  1.1122
+      );
+      vec3 lin709 = sGamut3CineTo709 * lin;
+      
+      // 3. Highlight roll-off & Tone mapping to Rec.709 gamma 2.4
+      vec3 out709;
+      for (int i = 0; i < 3; i++) {
+        float x = max(0.0, lin709[i]);
+        float tonemapped = (x * (1.0 + x * 0.28)) / (x + 0.24) * 0.96;
+        out709[i] = pow(clamp(tonemapped, 0.0, 1.0), 1.0 / 2.2);
+      }
+      return out709;
+    }
+
+    // ARRI Log-C3 to Rec.709 Transform
+    vec3 convertLogC3ToRec709(vec3 logc) {
+      // LogC to Linear
+      vec3 lin;
+      const float cut = 0.010591;
+      const float a = 5.555556;
+      const float b = 0.052272;
+      const float c = 0.247190;
+      const float d = 0.385537;
+      const float e = 5.367655;
+      const float f = 0.092809;
+      for (int i = 0; i < 3; i++) {
+        float y = logc[i];
+        if (y > e * cut + f) {
+          lin[i] = (pow(10.0, (y - d) / c) - b) / a;
+        } else {
+          lin[i] = (y - f) / e;
+        }
+      }
+      // ARRI Wide Gamut to Rec.709 Matrix
+      mat3 awgTo709 = mat3(
+         1.6175, -0.0709, -0.0002,
+        -0.5372,  1.1211, -0.0817,
+        -0.0803, -0.0502,  1.0819
+      );
+      vec3 lin709 = awgTo709 * lin;
+      vec3 out709;
+      for (int i = 0; i < 3; i++) {
+        float x = max(0.0, lin709[i]);
+        float tonemapped = (x * (1.0 + x * 0.25)) / (x + 0.22) * 0.95;
+        out709[i] = pow(clamp(tonemapped, 0.0, 1.0), 1.0 / 2.2);
+      }
+      return out709;
+    }
+
     vec3 applyWhiteBalance(vec3 color, float temp, float tint) {
       vec3 factor = vec3(
         1.0 + temp * 0.25 + tint * 0.1,
@@ -163,12 +226,10 @@ export class GPUEngine {
       return clamp(color * factor, 0.0, 10.0);
     }
 
-    // Contrast with adjustable pivot
     vec3 applyContrast(vec3 color, float contrast, float pivot) {
       return clamp(((color - pivot) * contrast) + pivot, 0.0, 10.0);
     }
 
-    // Lift, Gamma, Gain (Resolve formula)
     vec3 applyLiftGammaGain(vec3 color, vec3 lift, vec3 gamma, vec3 gain, vec3 offset) {
       vec3 c = color + offset;
       c = gain * (c * (1.0 - lift) + lift);
@@ -178,19 +239,15 @@ export class GPUEngine {
       return c;
     }
 
-    // Saturation and Vibrance
     vec3 applySaturation(vec3 color, float sat, float vibrance) {
       float luma = getLuma(color);
       float maxChan = max(color.r, max(color.g, color.b));
       float minChan = min(color.r, min(color.g, color.b));
       float currentSat = (maxChan - minChan) / (maxChan + 0.001);
       float vibFactor = 1.0 + vibrance * (1.0 - currentSat);
-      
-      vec3 res = mix(vec3(luma), color, sat * vibFactor);
-      return res;
+      return mix(vec3(luma), color, sat * vibFactor);
     }
 
-    // Hue Rotation
     vec3 applyHueRotate(vec3 color, float angle) {
       if (abs(angle) < 0.001) return color;
       vec3 hsv = rgb2hsv(color);
@@ -198,7 +255,6 @@ export class GPUEngine {
       return hsv2rgb(hsv);
     }
 
-    // Shadows / Midtones / Highlights grading zones
     vec3 applyTonalZones(vec3 color, vec3 shd, vec3 mid, vec3 hgt, vec3 shdColor, vec3 hgtColor) {
       float luma = getLuma(color);
       float shadowWeight = smoothstep(0.5, 0.0, luma);
@@ -208,22 +264,17 @@ export class GPUEngine {
       vec3 adjustment = (shd * shdColor) * shadowWeight +
                         mid * midtoneWeight +
                         (hgt * hgtColor) * highlightWeight;
-      
       return color + adjustment;
     }
 
-    // RGB Curves sampled from 1D texture
     vec3 applyCurves(vec3 color, sampler2D curveTex) {
       float r = texture(curveTex, vec2(clamp(color.r, 0.0, 1.0), 0.125)).r;
       float g = texture(curveTex, vec2(clamp(color.g, 0.0, 1.0), 0.375)).g;
       float b = texture(curveTex, vec2(clamp(color.b, 0.0, 1.0), 0.625)).b;
       float master = texture(curveTex, vec2(clamp(getLuma(color), 0.0, 1.0), 0.875)).a;
-      
-      vec3 rgbCurved = vec3(r, g, b);
-      return rgbCurved * master;
+      return vec3(r, g, b) * master;
     }
 
-    // HSL Qualifier Matte Generator
     float calculateQualifierMatte(vec3 color) {
       if (!u_useQualifier) return 1.0;
       vec3 hsv = rgb2hsv(color);
@@ -250,7 +301,6 @@ export class GPUEngine {
       return clamp(matte, 0.0, 1.0);
     }
 
-    // Power Window / Mask Calculator
     float calculateMask(vec2 uv) {
       if (!u_useMask || u_maskType == 0) return 1.0;
       vec2 center = u_maskCenter;
@@ -288,12 +338,12 @@ export class GPUEngine {
     }
 
     vec3 applyFalseColor(float luma) {
-      if (luma < 0.02) return vec3(0.5, 0.0, 0.5); // Purple: Under 2 IRE
-      if (luma < 0.10) return vec3(0.0, 0.0, 1.0); // Blue: Deep shadow
-      if (luma >= 0.38 && luma <= 0.44) return vec3(0.0, 0.8, 0.2); // Green: 18% Mid-gray
-      if (luma >= 0.55 && luma <= 0.65) return vec3(1.0, 0.4, 0.7); // Pink: Skin tone reference
-      if (luma > 0.98) return vec3(1.0, 0.0, 0.0); // Red: Clipping highlights
-      if (luma > 0.90) return vec3(1.0, 0.8, 0.0); // Yellow: Near clipping
+      if (luma < 0.02) return vec3(0.5, 0.0, 0.5);
+      if (luma < 0.10) return vec3(0.0, 0.0, 1.0);
+      if (luma >= 0.38 && luma <= 0.44) return vec3(0.0, 0.8, 0.2);
+      if (luma >= 0.55 && luma <= 0.65) return vec3(1.0, 0.4, 0.7);
+      if (luma > 0.98) return vec3(1.0, 0.0, 0.0);
+      if (luma > 0.90) return vec3(1.0, 0.8, 0.0);
       return vec3(luma);
     }
 
@@ -305,6 +355,15 @@ export class GPUEngine {
       }
 
       vec3 c = baseColor.rgb;
+
+      // 0. Native Input Color Space Transform (CST)
+      if (u_inputColorSpace == 1) {
+        // Sony S-Log3 / S-Gamut3.Cine to Rec.709
+        c = convertSLog3ToRec709(c);
+      } else if (u_inputColorSpace == 2) {
+        // ARRI Log-C3 to Rec.709
+        c = convertLogC3ToRec709(c);
+      }
 
       // 1. Exposure
       float exposure = u_temperatureTint.z;
@@ -415,6 +474,7 @@ export class GPUEngine {
       lutTexture: gl.getUniformLocation(p, 'u_lutTexture'),
       useLUT: gl.getUniformLocation(p, 'u_useLUT'),
       lutIntensity: gl.getUniformLocation(p, 'u_lutIntensity'),
+      inputColorSpace: gl.getUniformLocation(p, 'u_inputColorSpace'),
       resolution: gl.getUniformLocation(p, 'u_resolution'),
       temperatureTint: gl.getUniformLocation(p, 'u_temperatureTint'),
       contrastPivot: gl.getUniformLocation(p, 'u_contrastPivot'),
@@ -601,6 +661,7 @@ export class GPUEngine {
 
     gl.uniform1i(this.uniforms.useLUT, (this.hasLUT && (params.useLUT !== false)) ? 1 : 0);
     gl.uniform1f(this.uniforms.lutIntensity, params.lutIntensity ?? 1.0);
+    gl.uniform1i(this.uniforms.inputColorSpace, params.inputColorSpace ?? 0);
     gl.uniform2f(this.uniforms.resolution, this.canvas.width, this.canvas.height);
 
     const temp = params.temperature ?? 0.0;

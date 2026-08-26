@@ -94,8 +94,8 @@ class EasyColorApp {
       onApplyAutoMatch: () => this.applyAutoMatch()
     });
 
-    // Initial load: 4K Golden Hour scene
-    this.videoManager.loadSyntheticScene('golden-hour');
+    // Initial load: Sony FX3 S-Log3 Cine flat 4K scene
+    this.videoManager.loadSyntheticScene('sony-slog3-cine');
   }
 
   initUI() {
@@ -112,6 +112,33 @@ class EasyColorApp {
     document.getElementById('file-input-video')?.addEventListener('change', (e) => {
       if (e.target.files && e.target.files[0]) {
         this.videoManager.loadVideoFile(e.target.files[0]);
+      }
+    });
+
+    // 1-Click S-Log3 to Rec.709 Native CST Action
+    document.getElementById('btn-slog3-convert')?.addEventListener('click', () => {
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode) {
+        activeNode.name = 'Sony S-Log3 CST';
+        activeNode.params.inputColorSpace = 1;
+        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
+        this.nodeGraph.render();
+      } else {
+        const cstNode = this.nodeGraph.addNode('serial', 'Sony S-Log3 CST');
+        cstNode.params.inputColorSpace = 1;
+        this.nodeGraph.updateNodeParams(cstNode.id, cstNode.params);
+      }
+      const cstSelect = document.getElementById('cst-select');
+      if (cstSelect) cstSelect.value = "1";
+    });
+
+    // CST Camera Input Selector
+    document.getElementById('cst-select')?.addEventListener('change', (e) => {
+      const cstVal = parseInt(e.target.value, 10);
+      const activeNode = this.nodeGraph.getSelectedNode();
+      if (activeNode) {
+        activeNode.params.inputColorSpace = cstVal;
+        this.nodeGraph.updateNodeParams(activeNode.id, activeNode.params);
       }
     });
 
@@ -133,7 +160,7 @@ class EasyColorApp {
       }
     });
 
-    // Preset Selector
+    // Preset & LUT Selector
     document.getElementById('preset-select')?.addEventListener('change', (e) => {
       const presetKey = e.target.value;
       if (PRESETS_LIBRARY[presetKey]) {
@@ -152,11 +179,15 @@ class EasyColorApp {
     document.getElementById('sample-select')?.addEventListener('change', (e) => {
       const scene = e.target.value;
       this.videoManager.loadSyntheticScene(scene);
+      if (scene === 'sony-slog3-cine') {
+        const cstSelect = document.getElementById('cst-select');
+        if (cstSelect) cstSelect.value = "1";
+      }
     });
 
     // Scopes Mode Selector
     document.querySelectorAll('.scope-tab-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', () => {
         document.querySelectorAll('.scope-tab-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         this.scopes.setMode(btn.dataset.scope);
@@ -266,7 +297,6 @@ class EasyColorApp {
       }
     });
 
-    // Window Resize
     window.addEventListener('resize', () => {
       this.resizeCanvases();
     });
@@ -349,9 +379,7 @@ class EasyColorApp {
           puck.style.left = `${puckX}px`;
           puck.style.top = `${puckY}px`;
 
-          // Map to RGB offsets
           const normDist = clampedDist / radius;
-          // Angle 0 is Red (+X), 120 is Green, 240 is Blue
           const r = Math.cos(angle) * normDist * 0.5;
           const g = Math.cos(angle - (2 * Math.PI / 3)) * normDist * 0.5;
           const b = Math.cos(angle - (4 * Math.PI / 3)) * normDist * 0.5;
@@ -386,7 +414,6 @@ class EasyColorApp {
         });
       }
 
-      // Master Wheel Bottom Ring Slider
       if (masterSlider) {
         masterSlider.addEventListener('input', () => {
           const val = parseFloat(masterSlider.value);
@@ -422,7 +449,6 @@ class EasyColorApp {
         } else if (file.type.startsWith('image/')) {
           this.videoManager.loadImageFile(file);
         } else if (file.name.endsWith('.cube')) {
-          // Upload custom 3D LUT
           const reader = new FileReader();
           reader.onload = (re) => {
             const lut = LUTGenerator.parseCube(re.target.result);
@@ -454,6 +480,11 @@ class EasyColorApp {
     setSlider('slider-hue', params.hueRotate ?? 0, 'val-hue', (v) => `${v}°`);
     setSlider('slider-grain', params.filmGrain ?? 0, 'val-grain', (v) => `${Math.round(v * 100)}%`);
     setSlider('slider-vignette', params.vignetteAmount ?? 0, 'val-vignette', (v) => `${Math.round(v * 100)}%`);
+
+    const cstSelect = document.getElementById('cst-select');
+    if (cstSelect && params.inputColorSpace !== undefined) {
+      cstSelect.value = String(params.inputColorSpace);
+    }
   }
 
   handleGraphChange(state) {
@@ -488,17 +519,13 @@ class EasyColorApp {
 
   startRenderLoop() {
     const loop = () => {
-      // 1. Get active video source frame
       const source = this.videoManager.getActiveSource();
       if (source) {
         this.gpu.uploadVideoFrame(source);
       }
 
-      // 2. Render composite grade via WebGL2
       const compositeParams = this.nodeGraph.getCompositeParameters();
       this.gpu.render(compositeParams);
-
-      // 3. Render real-time scopes at 60FPS
       this.scopes.render(this.viewerCanvas);
 
       requestAnimationFrame(loop);
@@ -508,7 +535,6 @@ class EasyColorApp {
   }
 }
 
-// Bootstrap application on DOM ready
 window.addEventListener('DOMContentLoaded', () => {
   window.easyColorApp = new EasyColorApp();
 });

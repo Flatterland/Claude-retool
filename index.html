@@ -36,29 +36,49 @@
       </button>
       <input type="file" id="file-input-video" accept="video/*,image/*,.cube" style="display: none;">
 
+      <!-- S-Log3 1-Click Conversion Action -->
+      <button class="btn primary" id="btn-slog3-convert" title="1-Click Sony S-Log3 / S-Gamut3.Cine to Rec.709 Conversion">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"></path></svg>
+        S-Log3 → Rec709
+      </button>
+
       <button class="btn" id="btn-open-ref" title="Scan Reference Image Color Palette">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
         Palette Scanner
       </button>
       <input type="file" id="file-input-ref" accept="image/*" style="display: none;">
 
+      <select class="select-input" id="cst-select" title="Camera Input Color Space Transform (CST)">
+        <option value="0">Camera CST: Standard Rec.709</option>
+        <option value="1" selected>Camera CST: Sony S-Log3 / S-Gamut3.Cine</option>
+        <option value="2">Camera CST: ARRI Log-C3 (EI 800)</option>
+      </select>
+
       <select class="select-input" id="sample-select" title="Sample 4K HDR Footage">
+        <option value="sony-slog3-cine" selected>Scene: 4K Sony FX3 S-Log3 Cine Flat</option>
         <option value="golden-hour">Scene: 4K Golden Hour Sunset</option>
         <option value="skin-portrait">Scene: 4K Fitzpatrick Skin Portrait</option>
         <option value="cyberpunk">Scene: 4K Cyberpunk Neon Night</option>
         <option value="arri-log-c">Scene: 4K ARRI Log-C Flat RAW</option>
       </select>
 
-      <select class="select-input" id="preset-select" title="Cinematic Film Looks">
-        <option value="">Film Look: Custom Grade</option>
-        <option value="kodak-2383">Kodak 2383 Film Print</option>
-        <option value="teal-orange">Teal & Orange Blockbuster</option>
-        <option value="kodak-vision3">Kodak Vision3 500T</option>
-        <option value="nordic-mood">Moody Nordic Scandi</option>
-        <option value="cyberpunk-neon">Cyberpunk Neon Glow</option>
-        <option value="vintage-70s">Vintage 70s Kodachrome</option>
-        <option value="bleach-bypass">Bleach Bypass</option>
-        <option value="bw-silver">B&W Silver Nitrate Noir</option>
+      <select class="select-input" id="preset-select" title="Cinematic Looks & Free S-Log3 LUTs">
+        <option value="">Film Look / LUT: Custom Grade</option>
+        <optgroup label="⚡ Free Sony S-Log3 Conversion LUTs">
+          <option value="slog3-to-rec709">Sony S-Log3 → Rec.709 (Native CST)</option>
+          <option value="slog3-to-rec709-typea">Sony S-Log3 → Rec.709 Type A (Alexa Look)</option>
+          <option value="slog3-to-venice-s709">Sony S-Log3 → Venice s709 Cinema</option>
+        </optgroup>
+        <optgroup label="🎬 Hollywood Film Stock Emulations">
+          <option value="kodak-2383">Kodak 2383 Film Print</option>
+          <option value="teal-orange">Teal & Orange Blockbuster</option>
+          <option value="kodak-vision3">Kodak Vision3 500T</option>
+          <option value="nordic-mood">Moody Nordic Scandi</option>
+          <option value="cyberpunk-neon">Cyberpunk Neon Glow</option>
+          <option value="vintage-70s">Vintage 70s Kodachrome</option>
+          <option value="bleach-bypass">Bleach Bypass</option>
+          <option value="bw-silver">B&W Silver Nitrate Noir</option>
+        </optgroup>
       </select>
     </div>
 
@@ -95,7 +115,7 @@
           </label>
         </div>
         <div class="viewer-header-right">
-          <span style="font-size: 11px; color: var(--text-dim);">Drag & Drop 4K Video / Reference / .cube</span>
+          <span style="font-size: 11px; color: var(--text-dim);">Sony S-Log3 10-Bit Hardware Acceleration Active</span>
         </div>
       </div>
 
@@ -173,7 +193,6 @@
         <!-- Tab 1: Primaries & 3-Way Wheels -->
         <div class="workspace-tab-content active" id="tab-primaries">
           <div class="wheels-container">
-            <!-- Lift Wheel -->
             <div class="wheel-card">
               <span class="wheel-header">LIFT (SHADOWS)</span>
               <div class="wheel-circle-wrapper" id="wheel-lift">
@@ -182,7 +201,6 @@
               <input type="range" class="wheel-master-slider" id="master-lift" min="-0.5" max="0.5" step="0.01" value="0">
             </div>
 
-            <!-- Gamma Wheel -->
             <div class="wheel-card">
               <span class="wheel-header">GAMMA (MIDTONES)</span>
               <div class="wheel-circle-wrapper" id="wheel-gamma">
@@ -191,7 +209,6 @@
               <input type="range" class="wheel-master-slider" id="master-gamma" min="-0.5" max="0.5" step="0.01" value="0">
             </div>
 
-            <!-- Gain Wheel -->
             <div class="wheel-card">
               <span class="wheel-header">GAIN (HIGHLIGHTS)</span>
               <div class="wheel-circle-wrapper" id="wheel-gain">
@@ -200,7 +217,6 @@
               <input type="range" class="wheel-master-slider" id="master-gain" min="-0.5" max="0.5" step="0.01" value="0">
             </div>
 
-            <!-- Offset Wheel -->
             <div class="wheel-card">
               <span class="wheel-header">OFFSET (GLOBAL)</span>
               <div class="wheel-circle-wrapper" id="wheel-offset">
@@ -210,7 +226,6 @@
             </div>
           </div>
 
-          <!-- Sliders Grid -->
           <div class="sliders-grid">
             <div class="slider-row">
               <div class="slider-label-row">
@@ -329,7 +344,6 @@
   <!-- Modal Dialogs Container -->
   <div class="modal-overlay" id="modal-overlay">
 
-    <!-- Palette Scanner & Auto-Match Dialog -->
     <div class="modal-dialog" id="modal-palette">
       <div class="modal-header">
         <span class="modal-title">Reference Color Palette Scanner & 1-Click Look Match</span>
@@ -352,7 +366,6 @@
       </div>
     </div>
 
-    <!-- Export 3D LUT Dialog -->
     <div class="modal-dialog" id="modal-export-lut">
       <div class="modal-header">
         <span class="modal-title">Export 3D LUT (.CUBE)</span>

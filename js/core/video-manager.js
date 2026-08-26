@@ -19,7 +19,7 @@ export class VideoManager {
     this.fps = 60;
     this.duration = 0;
     this.currentTime = 0;
-    this.mediaType = 'synthetic'; // 'video' | 'image' | 'synthetic'
+    this.mediaType = 'synthetic';
     this.currentImage = null;
 
     this.syntheticCanvas = document.createElement('canvas');
@@ -35,7 +35,7 @@ export class VideoManager {
   setupEventListeners() {
     this.video.addEventListener('loadedmetadata', () => {
       this.duration = this.video.duration;
-      this.fps = 60; // default detected
+      this.fps = 60;
       this.onLoaded({
         type: 'video',
         width: this.video.videoWidth,
@@ -55,7 +55,6 @@ export class VideoManager {
     });
   }
 
-  // Load user video file or Object URL
   loadVideoFile(file) {
     const url = URL.createObjectURL(file);
     this.video.src = url;
@@ -68,7 +67,6 @@ export class VideoManager {
     });
   }
 
-  // Load user image or reference
   loadImageFile(file) {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -90,12 +88,11 @@ export class VideoManager {
     img.src = url;
   }
 
-  // Load procedural 4K cinematic sample scene
   loadSyntheticScene(sceneName = 'golden-hour') {
     this.syntheticPreset = sceneName;
     this.mediaType = 'synthetic';
     this.isPlaying = true;
-    this.duration = 15.0; // 15s loop
+    this.duration = 15.0;
     this.syntheticTime = 0;
     this.onLoaded({
       type: 'synthetic',
@@ -149,7 +146,6 @@ export class VideoManager {
     this.seek(this.currentTime + frameCount * frameDuration);
   }
 
-  // Render procedural 4K high dynamic range footage
   renderSyntheticFrame(dt = 0.016) {
     if (this.isPlaying) {
       this.syntheticTime += dt;
@@ -168,7 +164,6 @@ export class VideoManager {
     ctx.clearRect(0, 0, w, h);
 
     if (this.syntheticPreset === 'golden-hour') {
-      // 4K Golden Hour Cinematic Landscape
       const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.7);
       skyGrad.addColorStop(0, '#101728');
       skyGrad.addColorStop(0.3, '#322d4f');
@@ -178,7 +173,6 @@ export class VideoManager {
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Sun with warm specular flare
       const sunX = w * 0.65 + Math.sin(t * 0.1) * 40;
       const sunY = h * 0.48;
       const sunGrad = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 600);
@@ -191,8 +185,6 @@ export class VideoManager {
       ctx.arc(sunX, sunY, 600, 0, Math.PI * 2);
       ctx.fill();
 
-      // Atmospheric mountain ridges
-      // Far mountains
       ctx.fillStyle = '#261b33';
       ctx.beginPath();
       ctx.moveTo(0, h * 0.55);
@@ -204,7 +196,6 @@ export class VideoManager {
       ctx.lineTo(0, h);
       ctx.fill();
 
-      // Mid-ground mountains
       ctx.fillStyle = '#181226';
       ctx.beginPath();
       ctx.moveTo(0, h * 0.62);
@@ -216,7 +207,6 @@ export class VideoManager {
       ctx.lineTo(0, h);
       ctx.fill();
 
-      // Water body with golden reflection
       const waterGrad = ctx.createLinearGradient(0, h * 0.68, 0, h);
       waterGrad.addColorStop(0, '#1a1829');
       waterGrad.addColorStop(0.4, '#241b1d');
@@ -224,7 +214,6 @@ export class VideoManager {
       ctx.fillStyle = waterGrad;
       ctx.fillRect(0, h * 0.68, w, h * 0.32);
 
-      // Water ripples reflection
       for (let y = h * 0.69; y < h; y += 14) {
         const waveProgress = (y - h * 0.68) / (h * 0.32);
         const waveWidth = 400 + waveProgress * 1200;
@@ -234,7 +223,6 @@ export class VideoManager {
         ctx.fillRect(waveX - waveWidth * 0.5, y, waveWidth, 6);
       }
 
-      // Foreground pine tree silhouettes
       ctx.fillStyle = '#08060a';
       for (let i = 0; i < 20; i++) {
         const px = i * 210 + ((i * 37) % 60);
@@ -243,8 +231,59 @@ export class VideoManager {
         this.drawPineTree(ctx, px, py, pHeight, 90 + (i % 4) * 20);
       }
 
+    } else if (this.syntheticPreset === 'sony-slog3-cine') {
+      // 4K Sony FX3 / FX6 S-Log3 / S-Gamut3.Cine RAW Scene
+      // Flat, low-contrast, milky shadows (S-Log3 10-bit black point is at ~0.09 / 95 code value)
+      const slogBg = ctx.createLinearGradient(0, 0, w, h);
+      slogBg.addColorStop(0, '#5a626a');
+      slogBg.addColorStop(0.5, '#6b727a');
+      slogBg.addColorStop(1.0, '#4f555d');
+      ctx.fillStyle = slogBg;
+      ctx.fillRect(0, 0, w, h);
+
+      // S-Log3 Cine Subject Portrait
+      const headX = w * 0.45 + Math.sin(t * 0.3) * 10;
+      const headY = h * 0.45;
+
+      // Soft flat Log skin tones (lifted shadows at ~45% IRE)
+      const slogSkin = ctx.createRadialGradient(headX - 80, headY - 60, 40, headX, headY, 450);
+      slogSkin.addColorStop(0, '#b8a39a');
+      slogSkin.addColorStop(0.5, '#99867e');
+      slogSkin.addColorStop(1.0, '#665954');
+      ctx.fillStyle = slogSkin;
+      ctx.beginPath();
+      ctx.ellipse(headX, headY, 260, 340, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Flat Macbeth Color Checker Chart (S-Log3 Space)
+      const startX = w * 0.65;
+      const startY = h * 0.35;
+      const patchW = 85;
+      const patchH = 85;
+      const gap = 12;
+
+      // Desaturated S-Log3 colors
+      const slogMacbeth = [
+        ['#7b6a62', '#a68c80', '#6e7a8a', '#68735f', '#817e99', '#749e95'],
+        ['#b3815c', '#60648c', '#a66a74', '#6b5867', '#8a995e', '#b59354'],
+        ['#4f5980', '#5e8c5c', '#995257', '#b5a152', '#9c647e', '#4c7c8c'],
+        ['#c4c4c4', '#a8a8a8', '#8c8c8c', '#707070', '#575757', '#3d3d3d']
+      ];
+
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 6; c++) {
+          ctx.fillStyle = slogMacbeth[r][c];
+          ctx.fillRect(startX + c * (patchW + gap), startY + r * (patchH + gap), patchW, patchH);
+        }
+      }
+
+      ctx.fillStyle = '#9aa1ab';
+      ctx.font = 'bold 36px monospace';
+      ctx.fillText('SONY FX3 / FX6 S-LOG3 S-GAMUT3.CINE // 4K 10-BIT 60FPS', w * 0.15, h * 0.15);
+      ctx.font = '24px monospace';
+      ctx.fillText('Click "S-Log3 to Rec709" or select a Free Sony Conversion LUT to transform', w * 0.15, h * 0.19);
+
     } else if (this.syntheticPreset === 'skin-portrait') {
-      // Fitzpatrick skin tone portrait test scene
       const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.4, 200, w * 0.5, h * 0.5, 1800);
       bgGrad.addColorStop(0, '#2e3842');
       bgGrad.addColorStop(0.6, '#181d24');
@@ -252,23 +291,20 @@ export class VideoManager {
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Subject Silhouette / Portrait
       const headX = w * 0.5 + Math.sin(t * 0.5) * 15;
       const headY = h * 0.42;
 
-      // Key light gradient on face
       const keyLight = ctx.createRadialGradient(headX - 120, headY - 80, 50, headX, headY, 500);
-      keyLight.addColorStop(0, '#e8beac'); // Highlight skin
-      keyLight.addColorStop(0.35, '#c98e79'); // Midtone skin
-      keyLight.addColorStop(0.7, '#8f5343'); // Shadow skin
-      keyLight.addColorStop(1.0, '#422119'); // Deep shadow
+      keyLight.addColorStop(0, '#e8beac');
+      keyLight.addColorStop(0.35, '#c98e79');
+      keyLight.addColorStop(0.7, '#8f5343');
+      keyLight.addColorStop(1.0, '#422119');
 
       ctx.fillStyle = keyLight;
       ctx.beginPath();
       ctx.ellipse(headX, headY, 280, 360, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Neck & Shoulders
       const bodyGrad = ctx.createLinearGradient(headX - 400, headY, headX + 400, h);
       bodyGrad.addColorStop(0, '#2b1e22');
       bodyGrad.addColorStop(0.5, '#422822');
@@ -281,13 +317,11 @@ export class VideoManager {
       ctx.lineTo(headX + 180, headY + 300);
       ctx.fill();
 
-      // Hair
       ctx.fillStyle = '#140e0d';
       ctx.beginPath();
       ctx.arc(headX, headY - 120, 310, Math.PI * 0.8, Math.PI * 2.2);
       ctx.fill();
 
-      // Rim Light (cool blue backlight)
       ctx.strokeStyle = 'rgba(120, 180, 255, 0.4)';
       ctx.lineWidth = 18;
       ctx.beginPath();
@@ -295,11 +329,9 @@ export class VideoManager {
       ctx.stroke();
 
     } else if (this.syntheticPreset === 'cyberpunk') {
-      // Cyberpunk Neon Night scene
       ctx.fillStyle = '#05070f';
       ctx.fillRect(0, 0, w, h);
 
-      // Distant wet city buildings
       for (let i = 0; i < 35; i++) {
         const bx = i * 115;
         const bw = 90 + (i % 5) * 15;
@@ -307,7 +339,6 @@ export class VideoManager {
         ctx.fillStyle = '#0b0f1a';
         ctx.fillRect(bx, h - bh, bw, bh);
 
-        // Building windows
         ctx.fillStyle = (i % 2 === 0) ? 'rgba(0, 240, 255, 0.3)' : 'rgba(255, 0, 128, 0.3)';
         for (let wy = h - bh + 40; wy < h - 100; wy += 35) {
           if ((wy + i * 20) % 70 === 0) {
@@ -316,7 +347,6 @@ export class VideoManager {
         }
       }
 
-      // Neon Signs
       const neonX = w * 0.45;
       const neonY = h * 0.35 + Math.sin(t * 2) * 10;
       ctx.shadowColor = '#00f0ff';
@@ -332,21 +362,18 @@ export class VideoManager {
       ctx.fillText('10-BIT 60FPS WebGPU ENGINE', neonX - 320, neonY + 90);
       ctx.shadowBlur = 0;
 
-      // Wet street reflection
       const streetGrad = ctx.createLinearGradient(0, h * 0.75, 0, h);
       streetGrad.addColorStop(0, '#0a0d18');
       streetGrad.addColorStop(1, '#030408');
       ctx.fillStyle = streetGrad;
       ctx.fillRect(0, h * 0.75, w, h * 0.25);
 
-      // Neon reflections on asphalt
       ctx.fillStyle = 'rgba(0, 240, 255, 0.25)';
       ctx.fillRect(neonX - 300, h * 0.78, 600, h * 0.22);
       ctx.fillStyle = 'rgba(255, 0, 128, 0.2)';
       ctx.fillRect(neonX - 200, h * 0.82, 450, h * 0.18);
 
     } else if (this.syntheticPreset === 'arri-log-c') {
-      // Flat ARRI Log-C profile scene for colorist grading
       const flatGrad = ctx.createLinearGradient(0, 0, w, h);
       flatGrad.addColorStop(0, '#595d63');
       flatGrad.addColorStop(0.5, '#686d73');
@@ -354,7 +381,6 @@ export class VideoManager {
       ctx.fillStyle = flatGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Flat Macbeth Color Checker Chart
       const startX = w * 0.2;
       const startY = h * 0.25;
       const patchW = 120;
@@ -392,7 +418,6 @@ export class VideoManager {
     ctx.fill();
   }
 
-  // Get current active rendering element (video, image, or synthetic canvas)
   getActiveSource() {
     if (this.mediaType === 'video') {
       return this.video;

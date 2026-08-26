@@ -600,8 +600,14 @@ mod tests {
     #[test]
     fn every_entry_point_rejects_null_instead_of_dereferencing_it() {
         unsafe {
-            assert_eq!(ec_grade_params_default(core::ptr::null_mut()), EcStatus::NullPointer);
-            assert_eq!(ec_grade_params_clamp(core::ptr::null_mut()), EcStatus::NullPointer);
+            assert_eq!(
+                ec_grade_params_default(core::ptr::null_mut()),
+                EcStatus::NullPointer
+            );
+            assert_eq!(
+                ec_grade_params_clamp(core::ptr::null_mut()),
+                EcStatus::NullPointer
+            );
             assert_eq!(
                 ec_grade_image_rgb_f32(core::ptr::null_mut(), 0, 1, 1, core::ptr::null()),
                 EcStatus::NullPointer
@@ -652,9 +658,7 @@ mod tests {
         let mut px = vec![0.4f32; 4 * 2 * 3];
         let mut params = neutral();
         params.exposure = 1.0;
-        let status = unsafe {
-            ec_grade_image_rgb_f32(px.as_mut_ptr(), px.len(), 4, 2, &params)
-        };
+        let status = unsafe { ec_grade_image_rgb_f32(px.as_mut_ptr(), px.len(), 4, 2, &params) };
         assert_eq!(status, EcStatus::Ok);
 
         let mut expected = vec![0.4f32; 4 * 2 * 3];
@@ -674,8 +678,9 @@ mod tests {
     fn grading_rejects_a_size_that_would_overflow() {
         let mut px = vec![0.5f32; 6];
         let params = neutral();
-        let status =
-            unsafe { ec_grade_image_rgb_f32(px.as_mut_ptr(), px.len(), u32::MAX, u32::MAX, &params) };
+        let status = unsafe {
+            ec_grade_image_rgb_f32(px.as_mut_ptr(), px.len(), u32::MAX, u32::MAX, &params)
+        };
         assert_eq!(status, EcStatus::InvalidArgument);
     }
 
@@ -801,9 +806,8 @@ mod tests {
     fn lut_handles_parse_sample_and_free() {
         let text = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
         let mut handle: *mut EcLut = core::ptr::null_mut();
-        let status = unsafe {
-            ec_lut_parse_cube(text.as_ptr() as *const _, text.len(), &mut handle)
-        };
+        let status =
+            unsafe { ec_lut_parse_cube(text.as_ptr() as *const _, text.len(), &mut handle) };
         assert_eq!(status, EcStatus::Ok);
         assert!(!handle.is_null());
         assert_eq!(unsafe { ec_lut_size(handle) }, 2);
@@ -822,9 +826,8 @@ mod tests {
     fn malformed_lut_text_reports_parse_failed_and_leaves_the_handle_null() {
         let text = "this is not a cube file";
         let mut handle: *mut EcLut = core::ptr::null_mut();
-        let status = unsafe {
-            ec_lut_parse_cube(text.as_ptr() as *const _, text.len(), &mut handle)
-        };
+        let status =
+            unsafe { ec_lut_parse_cube(text.as_ptr() as *const _, text.len(), &mut handle) };
         assert_eq!(status, EcStatus::ParseFailed);
         assert!(handle.is_null());
     }
@@ -833,9 +836,8 @@ mod tests {
     fn invalid_utf8_is_a_parse_failure_not_a_panic() {
         let bytes: [u8; 4] = [0xff, 0xfe, 0xfd, 0xfc];
         let mut handle: *mut EcLut = core::ptr::null_mut();
-        let status = unsafe {
-            ec_lut_parse_cube(bytes.as_ptr() as *const _, bytes.len(), &mut handle)
-        };
+        let status =
+            unsafe { ec_lut_parse_cube(bytes.as_ptr() as *const _, bytes.len(), &mut handle) };
         assert_eq!(status, EcStatus::ParseFailed);
         assert!(handle.is_null());
     }
@@ -863,7 +865,11 @@ mod tests {
             unsafe { ec_match_grade(&ds, &bs, 1.0, &mut grade) },
             EcStatus::Ok
         );
-        assert!(grade.exposure > 0.0, "expected a lift, got {}", grade.exposure);
+        assert!(
+            grade.exposure > 0.0,
+            "expected a lift, got {}",
+            grade.exposure
+        );
     }
 
     #[test]

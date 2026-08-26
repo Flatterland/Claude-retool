@@ -299,7 +299,11 @@ impl<'a> PlanarFrame<'a> {
                     (c, c, 0.0)
                 } else {
                     let c0 = (col / 2).min(cw - 1);
-                    let c1 = if col % 2 == 0 { c0 } else { (c0 + 1).min(cw - 1) };
+                    let c1 = if col % 2 == 0 {
+                        c0
+                    } else {
+                        (c0 + 1).min(cw - 1)
+                    };
                     (c0, c1, if col % 2 == 0 { 0.0 } else { 0.5 })
                 };
 
@@ -413,8 +417,16 @@ impl PlanarFrameBuf {
         let mut cr_acc = vec![0.0f32; cw * ch];
         let mut counts = vec![0.0f32; cw * ch];
 
-        let xdiv = if format.chroma == ChromaFormat::Yuv444 { 1 } else { 2 };
-        let ydiv = if format.chroma == ChromaFormat::Yuv420 { 2 } else { 1 };
+        let xdiv = if format.chroma == ChromaFormat::Yuv444 {
+            1
+        } else {
+            2
+        };
+        let ydiv = if format.chroma == ChromaFormat::Yuv420 {
+            2
+        } else {
+            1
+        };
 
         for row in 0..format.height {
             for col in 0..format.width {
@@ -424,8 +436,7 @@ impl PlanarFrameBuf {
                 let cb = (b - y) / (2.0 * (1.0 - kb));
                 let cr = (r - y) / (2.0 * (1.0 - kr));
 
-                out.y[row * format.width + col] =
-                    quantise(y / y_scale + y_off, max);
+                out.y[row * format.width + col] = quantise(y / y_scale + y_off, max);
 
                 let ci = (row / ydiv) * cw + (col / xdiv);
                 cb_acc[ci] += cb;
@@ -644,8 +655,14 @@ mod tests {
         // Two codes one apart at 10-bit must stay distinguishable. If anything
         // in the path narrowed to 8-bit they would collapse onto each other.
         let fmt = FrameFormat::yuv422p10le(2, 1);
-        let a = flat(fmt, 600, 512, 512).as_frame().to_rgb_f32_vec().unwrap();
-        let b = flat(fmt, 601, 512, 512).as_frame().to_rgb_f32_vec().unwrap();
+        let a = flat(fmt, 600, 512, 512)
+            .as_frame()
+            .to_rgb_f32_vec()
+            .unwrap();
+        let b = flat(fmt, 601, 512, 512)
+            .as_frame()
+            .to_rgb_f32_vec()
+            .unwrap();
         assert!(
             (a[0] - b[0]).abs() > 1e-5,
             "adjacent 10-bit codes collapsed: {} vs {}",

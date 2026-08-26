@@ -17,11 +17,11 @@ pub mod shotmatch;
 
 pub use color::{grade_image, grade_pixel, GradeParams, InputColorSpace, Rgb};
 pub use lut::{Lut3d, LutError};
-pub use shotmatch::{match_grade, ImageStats, MatchGroup, MatchStrength};
 pub use pixel::{
     BitDepth, ChromaFormat, ColorMatrix, ColorRange, FrameFormat, PixelError, PlanarFrame,
     PlanarFrameBuf,
 };
+pub use shotmatch::{match_grade, ImageStats, MatchGroup, MatchStrength};
 
 /// Crate version, surfaced through the C ABI so a host can check what it loaded.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

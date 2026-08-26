@@ -212,7 +212,11 @@ impl Lut3d {
             (i0[1] + 1).min(n - 1),
             (i0[2] + 1).min(n - 1),
         ];
-        let f = [pos[0] - i0[0] as f32, pos[1] - i0[1] as f32, pos[2] - i0[2] as f32];
+        let f = [
+            pos[0] - i0[0] as f32,
+            pos[1] - i0[1] as f32,
+            pos[2] - i0[2] as f32,
+        ];
 
         let at = |r: usize, g: usize, b: usize| -> Rgb {
             let idx = ((b * n + g) * n + r) * 3;
@@ -268,9 +272,7 @@ fn parse_triple(s: &str, line: usize) -> Result<Rgb, LutError> {
     let mut out = [0.0f32; 3];
     for slot in out.iter_mut() {
         let tok = it.next().ok_or(LutError::MalformedEntry { line })?;
-        *slot = tok
-            .parse()
-            .map_err(|_| LutError::MalformedEntry { line })?;
+        *slot = tok.parse().map_err(|_| LutError::MalformedEntry { line })?;
     }
     if it.next().is_some() {
         return Err(LutError::MalformedEntry { line });
@@ -419,7 +421,10 @@ DOMAIN_MAX 1.0 1.0 1.0
 
         let src = [0.8, 0.8, 0.8];
         assert!(close(lut.sample_mixed(src, 0.0), src, 1e-6), "0% is source");
-        assert!(close(lut.sample_mixed(src, 1.0), [0.0; 3], 1e-6), "100% is LUT");
+        assert!(
+            close(lut.sample_mixed(src, 1.0), [0.0; 3], 1e-6),
+            "100% is LUT"
+        );
         let half = lut.sample_mixed(src, 0.5);
         assert!(close(half, [0.4, 0.4, 0.4], 1e-5), "got {half:?}");
     }

@@ -212,7 +212,11 @@ impl MatchGroup {
     /// rather than duplicating the entry.
     pub fn add_member(&mut self, id: impl Into<String>, stats: ImageStats) {
         let id = id.into();
-        if let Some(slot) = self.members.iter_mut().find(|(existing, _)| *existing == id) {
+        if let Some(slot) = self
+            .members
+            .iter_mut()
+            .find(|(existing, _)| *existing == id)
+        {
             slot.1 = stats;
         } else {
             self.members.push((id, stats));
@@ -317,7 +321,11 @@ mod tests {
         let s = ImageStats::measure(&ramp(0.15, 0.85, 500), 1).unwrap();
         let p = match_grade(&s, &s, MatchStrength::new(1.0));
         assert!(p.exposure.abs() < 1e-3, "exposure moved: {}", p.exposure);
-        assert!((p.contrast - 1.0).abs() < 1e-3, "contrast moved: {}", p.contrast);
+        assert!(
+            (p.contrast - 1.0).abs() < 1e-3,
+            "contrast moved: {}",
+            p.contrast
+        );
         assert!(p.temperature.abs() < 1e-3);
         assert!(p.tint.abs() < 1e-3);
         assert!((p.saturation - 1.0).abs() < 1e-3);
@@ -362,7 +370,11 @@ mod tests {
         let flat_shot = ImageStats::measure(&ramp(0.4, 0.6, 500), 1).unwrap();
         let punchy = ImageStats::measure(&ramp(0.05, 0.95, 500), 1).unwrap();
         let p = match_grade(&flat_shot, &punchy, MatchStrength::new(1.0));
-        assert!(p.contrast > 1.2, "expected more contrast, got {}", p.contrast);
+        assert!(
+            p.contrast > 1.2,
+            "expected more contrast, got {}",
+            p.contrast
+        );
     }
 
     #[test]
@@ -407,8 +419,14 @@ mod tests {
         let hero = ImageStats::measure(&ramp(0.2, 0.8, 200), 1).unwrap();
         let mut g = MatchGroup::new();
         g.set_hero(hero);
-        g.add_member("clip_a", ImageStats::measure(&ramp(0.05, 0.3, 200), 1).unwrap());
-        g.add_member("clip_b", ImageStats::measure(&ramp(0.5, 0.95, 200), 1).unwrap());
+        g.add_member(
+            "clip_a",
+            ImageStats::measure(&ramp(0.05, 0.3, 200), 1).unwrap(),
+        );
+        g.add_member(
+            "clip_b",
+            ImageStats::measure(&ramp(0.5, 0.95, 200), 1).unwrap(),
+        );
 
         let solved = g.solve(MatchStrength::default());
         assert_eq!(solved.len(), 2);

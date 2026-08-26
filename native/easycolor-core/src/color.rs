@@ -141,11 +141,7 @@ pub fn luma(c: Rgb) -> f32 {
 
 #[inline]
 fn clamp3(c: Rgb, lo: f32, hi: f32) -> Rgb {
-    [
-        c[0].clamp(lo, hi),
-        c[1].clamp(lo, hi),
-        c[2].clamp(lo, hi),
-    ]
+    [c[0].clamp(lo, hi), c[1].clamp(lo, hi), c[2].clamp(lo, hi)]
 }
 
 /// Sony S-Log3 to linear, per Sony's published transfer function.
@@ -246,11 +242,7 @@ pub fn apply_saturation(c: Rgb, sat: f32, vibrance: f32) -> Rgb {
     let current_sat = (max_chan - min_chan) / (max_chan + 0.001);
     let vib_factor = 1.0 + vibrance * (1.0 - current_sat);
     let k = sat * vib_factor;
-    [
-        l + (c[0] - l) * k,
-        l + (c[1] - l) * k,
-        l + (c[2] - l) * k,
-    ]
+    [l + (c[0] - l) * k, l + (c[1] - l) * k, l + (c[2] - l) * k]
 }
 
 /// Smoothstep that tolerates inverted or degenerate edges, matching
@@ -521,7 +513,12 @@ mod tests {
 
     #[test]
     fn hsv_round_trips() {
-        for probe in [[0.9, 0.2, 0.4], [0.1, 0.7, 0.3], [0.5, 0.5, 0.5], [1.0, 0.0, 0.0]] {
+        for probe in [
+            [0.9, 0.2, 0.4],
+            [0.1, 0.7, 0.3],
+            [0.5, 0.5, 0.5],
+            [1.0, 0.0, 0.0],
+        ] {
             let back = hsv_to_rgb(rgb_to_hsv(probe));
             assert!(close(back, probe, 1e-4), "{probe:?} -> {back:?}");
         }
